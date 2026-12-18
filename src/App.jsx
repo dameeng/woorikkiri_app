@@ -11,6 +11,7 @@ import { enrichMember, missionStart, missionEnd } from './lib/day';
 import { getTheme, setTheme } from './lib/theme';
 import { compressImage } from './lib/image';
 import { DEFAULT_PREFS, currentSubscription, disablePush, enablePush, pushSupport } from './lib/push';
+import { DiaryCard, DiaryScreen } from './diary/Diary';
 // 제주 여행 화면은 지도 라이브러리와 장소 파일이 커서, 들어갈 때만 불러온다
 const JejuTrip = lazy(() => import('./trip/JejuTrip'));
 
@@ -436,7 +437,7 @@ function Login({ onLogin }) {
 // ---------------------------------------------------------------------
 // 그룹 선택 / 만들기 / 참여
 // ---------------------------------------------------------------------
-function GroupPicker({ user, onPick, onTrip, onLogout }) {
+function GroupPicker({ user, onPick, onTrip, onDiary, onLogout }) {
   const [groups, setGroups] = useState([]);
   const [trips, setTrips] = useState([]);
   const [kind, setKind] = useState('mission'); // 새로 만들 방 종류: mission(미션 그룹) | trip(🍊 여행방)
@@ -537,6 +538,9 @@ function GroupPicker({ user, onPick, onTrip, onLogout }) {
       </section>
 
       {error && <div className="error">{error}</div>}
+
+      {/* 📔 나만 보는 일기 (방과 상관없음) */}
+      <DiaryCard onOpen={onDiary} />
 
       {IS_MOCK && (
         <section className="card demo">
@@ -2181,6 +2185,17 @@ function UsageGuide({ onBack }) {
           </ul>
         </GuideSection>
 
+        <GuideSection title="📔 내 일기">
+          <ul>
+            <li>로그인하면 나오는 방 목록 맨 아래 <b>📔 내 일기</b>를 눌러요. 미션 그룹·여행방과 상관없는 <b>나만 보는 일기장</b>이에요. 친구도 방장도 못 봐요</li>
+            <li>칸에는 오늘 날짜와 요일이 보이고, <b>자정이 지나면 화면을 켜 둔 채로도 바로 다음 날로</b> 바뀌어요 (한국 시간 기준)</li>
+            <li>하루에 한 편이에요. <b>기분</b>(😄 최고 · 🙂 좋음 · 😐 그냥 · 😢 슬픔 · 😡 화남, 안 골라도 돼요)을 고르고 2000자까지 적어요. 같은 날 다시 쓰면 그날 일기가 고쳐져요</li>
+            <li>일기장을 열면 맨 위가 <b>오늘 쓰기</b> 칸이고, 그 아래로 <b>지난 일기</b>가 최근 것부터 글 그대로 이어져요. 지난 일기를 누르면 위로 올라와 고칠 수 있어요</li>
+            <li>오른쪽 위 <b>🔍 검색</b>을 누르면 <b>낱말 찾기</b>와 <b>달력</b>이 나와요. 낱말을 넣으면 그 낱말이 들어간 일기를 형광펜으로 보여 주고(기분 이름 "슬픔"으로도 찾아져요), 달력에는 쓴 날마다 기분 이모지(없으면 📝)가 찍혀요. 결과나 날짜를 누르면 그날 일기로 가요. 아직 오지 않은 날은 못 써요</li>
+            <li>지우기를 누르면 그날 일기가 지워지고 되돌릴 수 없어요. 회원 탈퇴하면 일기도 모두 지워져요</li>
+          </ul>
+        </GuideSection>
+
         <GuideSection title="🧳 여행방">
           <ul>
             <li>제주 여행은 <b>여행방</b>에서 해요. 우리가 같이 쓰는 <b>🍊 제주 여행</b> 방은 미리 만들어 두었고, 받은 <b>초대코드</b>로 들어가요. 새 여행방을 만들 수도 있어요. 여행방은 <b>미션 그룹과 따로</b>라서 미션을 같이 안 하는 친구도 함께할 수 있어요</li>
@@ -2656,6 +2671,7 @@ export default function App() {
   const [group, setGroup] = useState(null);
   const [recovering, setRecovering] = useState(false);
   const [trip, setTrip] = useState(null); // 🍊 연 제주 여행방
+  const [diary, setDiary] = useState(false); // 📔 일기장 열림
 
   useEffect(() => {
     const refresh = () => api.currentUser().then(setUser).catch(() => setUser(null));
@@ -2666,7 +2682,7 @@ export default function App() {
     });
   }, []);
 
-  const logout = async () => { await api.logout(); setGroup(null); setUser(null); };
+  const logout = async () => { await api.logout(); setGroup(null); setDiary(false); setUser(null); };
   const leaveToPicker = useCallback(() => setGroup(null), []);
   const switchUser = async (u) => {
     const nu = await api.login(u.nickname);
@@ -2680,7 +2696,8 @@ export default function App() {
   if (!user) return IS_MOCK ? <Login onLogin={setUser} /> : <RealLogin />;
   if (user.needsNickname) return <NicknameSetup user={user} onDone={setUser} onLogout={logout} />;
   if (trip) return <TripScreen user={user} trip={trip} onExit={() => setTrip(null)} />;
-  if (!group) return <GroupPicker user={user} onPick={setGroup} onTrip={setTrip} onLogout={logout} />;
+  if (diary) return <DiaryScreen key={user.id} onBack={() => setDiary(false)} />;
+  if (!group) return <GroupPicker user={user} onPick={setGroup} onTrip={setTrip} onDiary={() => setDiary(true)} onLogout={logout} />;
   return (
     <GroupHome
       key={`${user.id}-${group.id}`}

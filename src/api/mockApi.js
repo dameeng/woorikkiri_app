@@ -695,6 +695,25 @@ export const api = {
       db.tripExpenses = (db.tripExpenses || []).filter((x) => x.id !== id);
     }),
 
+  myDiary: () =>
+    run((db) => (db.diary || []).filter((d) => d.userId === db.session).sort((a, b) => b.day.localeCompare(a.day)), false),
+
+  saveDiary: (day, mood, body) =>
+    run((db) => {
+      const b = body.trim();
+      if (!b) throw new ApiError('일기를 적어 주세요');
+      if (b.length > 2000) throw new ApiError('일기는 2000자까지 쓸 수 있어요');
+      if (day > todayKST()) throw new ApiError('아직 오지 않은 날에는 일기를 쓸 수 없어요');
+      const me = db.session;
+      const row = { userId: me, day, mood: mood || null, body: b, updatedAt: new Date().toISOString() };
+      db.diary = [...(db.diary || []).filter((d) => !(d.userId === me && d.day === day)), row];
+    }),
+
+  deleteDiary: (day) =>
+    run((db) => {
+      db.diary = (db.diary || []).filter((d) => !(d.userId === db.session && d.day === day));
+    }),
+
   tripNotes: (tripId) => run((db) => (db.tripNotes || []).filter((n) => n.tripId === tripId), false),
 
   addTripNote: (tripId, day, body) =>
@@ -972,6 +991,7 @@ export const api = {
       db.groups = db.groups.filter((g) => !groupIds.includes(g.id) || db.members.some((m) => m.groupId === g.id));
       passOwnership(db, userId);
       db.users = db.users.filter((u) => u.id !== userId);
+      db.diary = (db.diary || []).filter((d) => d.userId !== userId);
       db.session = null;
     }),
 

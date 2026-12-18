@@ -6,6 +6,5 @@ dist
 .env.local
 .env.*.local
 
-# 개인 화면 캡처, 개인 설정
+# 개인 화면 캡처
 docs-images/
-.claude/settings.local.json

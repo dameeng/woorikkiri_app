@@ -593,6 +593,21 @@ export const api = {
     check(await supabase.from('trip_expenses').delete().eq('id', id));
   },
 
+  /** 📔 내 일기 전부 (나만 볼 수 있음, 최근 날짜부터): { day, mood, body, updatedAt } */
+  myDiary: async () => {
+    const rows = check(await supabase.from('diary_entries').select('day, mood, body, updated_at').order('day', { ascending: false }));
+    return rows.map((r) => ({ day: r.day, mood: r.mood, body: r.body, updatedAt: r.updated_at }));
+  },
+
+  /** 그날 일기 쓰기 (이미 있으면 고친다) */
+  saveDiary: async (day, mood, body) => {
+    check(await supabase.from('diary_entries').upsert({ day, mood: mood || null, body: body.trim() }, { onConflict: 'user_id,day' }));
+  },
+
+  deleteDiary: async (day) => {
+    check(await supabase.from('diary_entries').delete().eq('day', day));
+  },
+
   /** 📝 메모·준비물: { id, day, body, done } */
   tripNotes: async (tripId) => {
     const rows = check(await supabase.from('trip_notes').select('id, day, body, done').eq('trip_id', tripId).order('created_at'));

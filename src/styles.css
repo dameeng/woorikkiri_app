@@ -572,6 +572,43 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .trip-find-row { border: 1px solid var(--line); border-radius: 10px; }
 .trip-everyone { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
 .trip-everyone-row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+/* 📔 내 일기 */
+.diary-card { font: inherit; color: var(--text); text-align: left; width: 100%; display: flex; flex-direction: column; gap: 8px; cursor: pointer; border: 1.5px solid var(--primary-soft); }
+.diary-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.diary-card-body { display: flex; gap: 8px; align-items: flex-start; }
+.diary-mood-sm { font-size: 20px; line-height: 1.2; }
+.diary-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+.diary-today { font-size: 12px; font-weight: 700; color: #fff; background: var(--primary); border-radius: 99px; padding: 2px 8px; vertical-align: middle; }
+.diary-moods { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.diary-moods button { font: inherit; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); color: var(--muted); cursor: pointer; }
+.diary-moods button span { font-size: 22px; filter: grayscale(0.6); }
+.diary-moods button.on { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+.diary-moods button.on span { filter: none; }
+.diary-text { width: 100%; padding: 12px; font: inherit; line-height: 1.6; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); resize: vertical; box-sizing: border-box; }
+.diary-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.diary-foot-btns { display: flex; gap: 12px; align-items: center; }
+.diary-go-today { align-self: center; }
+.diary-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.diary-dow { font-size: 12px; color: var(--muted); }
+.diary-day { font: inherit; display: flex; flex-direction: column; align-items: center; min-height: 46px; padding: 3px 0; border-radius: 10px; border: 1.5px solid transparent; background: none; color: var(--text); cursor: pointer; }
+.diary-day small { font-size: 12px; }
+.diary-day span { font-size: 17px; min-height: 22px; }
+.diary-day.has { background: var(--sunken); }
+.diary-day.today { border-color: var(--primary); }
+.diary-day.sel { background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+.diary-day:disabled { opacity: 0.3; cursor: default; }
+.diary-row { font: inherit; color: var(--text); text-align: left; width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 9px 10px; border-radius: 12px; border: none; background: var(--sunken); cursor: pointer; }
+.diary-row.on { outline: 2px solid var(--primary); }
+.diary-row-day { font-weight: 600; font-size: 14px; }
+.diary-search-btn { white-space: nowrap; font-weight: 600; }
+.diary-feed-title { margin: 6px 4px 0; }
+.diary-entry { font: inherit; color: var(--text); text-align: left; width: 100%; display: flex; flex-direction: column; gap: 8px; cursor: pointer; border: none; }
+.diary-entry-head { display: flex; align-items: baseline; gap: 8px; }
+.diary-entry-mood { margin-left: auto; font-size: 13px; color: var(--muted); }
+.diary-entry-body { white-space: pre-line; line-height: 1.65; word-break: break-word; }
+.diary mark { background: #ffe58a; color: inherit; border-radius: 3px; padding: 0 1px; }
+:root[data-theme='dark'] .diary mark { background: #7a6420; }
+
 /* 📅 하루별: 날짜 고르기, 메모, 전날·다음 날 */
 .trip-days { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 4px 0 6px; margin: 0 -2px; }
 .trip-day-chip {

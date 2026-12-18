@@ -11,7 +11,8 @@ import { enrichMember, missionStart, missionEnd } from './lib/day';
 import { getTheme, setTheme } from './lib/theme';
 import { compressImage } from './lib/image';
 import { DEFAULT_PREFS, currentSubscription, disablePush, enablePush, pushSupport } from './lib/push';
-import { DiaryCard, DiaryScreen } from './diary/Diary';
+import { DiaryScreen } from './diary/Diary';
+import AppDock from './home/AppDock';
 // 제주 여행 화면은 지도 라이브러리와 장소 파일이 커서, 들어갈 때만 불러온다
 const JejuTrip = lazy(() => import('./trip/JejuTrip'));
 
@@ -474,7 +475,7 @@ function GroupPicker({ user, onPick, onTrip, onDiary, onLogout }) {
     });
 
   return (
-    <div className="page">
+    <div className="page with-dock">
       <header className="topbar">
         <h2>{user.nickname}님의 방</h2>
         <button className="link" onClick={onLogout}>로그아웃</button>
@@ -539,8 +540,8 @@ function GroupPicker({ user, onPick, onTrip, onDiary, onLogout }) {
 
       {error && <div className="error">{error}</div>}
 
-      {/* 📔 나만 보는 일기 (방과 상관없음) */}
-      <DiaryCard onOpen={onDiary} />
+      {/* 맨 아래 고정 박스 줄: 나만 쓰는 작은 앱 (📔 일기 …) */}
+      <AppDock onOpen={(id) => { if (id === 'diary') onDiary(); }} />
 
       {IS_MOCK && (
         <section className="card demo">
@@ -2187,8 +2188,9 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="📔 내 일기">
           <ul>
-            <li>로그인하면 나오는 방 목록 맨 아래 <b>📔 내 일기</b>를 눌러요. 미션 그룹·여행방과 상관없는 <b>나만 보는 일기장</b>이에요. 친구도 방장도 못 봐요</li>
-            <li>칸에는 오늘 날짜와 요일이 보이고, <b>자정이 지나면 화면을 켜 둔 채로도 바로 다음 날로</b> 바뀌어요 (한국 시간 기준)</li>
+            <li>로그인하면 나오는 방 목록 화면 <b>맨 아래 박스 줄</b>(스크롤해도 그 자리에 있어요)의 첫 칸 <b>일기</b>를 눌러요. 미션 그룹·여행방과 상관없는 <b>나만 보는 일기장</b>이에요. 친구도 방장도 못 봐요</li>
+            <li>일기 박스에는 오늘 날짜와 요일이 보이고, <b>자정이 지나면 화면을 켜 둔 채로도 바로 다음 날로</b> 바뀌어요 (한국 시간 기준). 오늘 일기를 아직 안 썼으면 박스에 <b>빨간 점</b>이 찍혀요</li>
+            <li>박스 줄의 나머지 <b>준비 중</b> 칸에는 앞으로 나만 쓰는 작은 도구들이 하나씩 들어와요</li>
             <li>하루에 한 편이에요. <b>기분</b>(😄 최고 · 🙂 좋음 · 😐 그냥 · 😢 슬픔 · 😡 화남, 안 골라도 돼요)을 고르고 2000자까지 적어요. 같은 날 다시 쓰면 그날 일기가 고쳐져요</li>
             <li>일기장을 열면 맨 위가 <b>오늘 쓰기</b> 칸이고, 그 아래로 <b>지난 일기</b>가 최근 것부터 글 그대로 이어져요. 지난 일기를 누르면 위로 올라와 고칠 수 있어요</li>
             <li>오른쪽 위 <b>🔍 검색</b>을 누르면 <b>낱말 찾기</b>와 <b>달력</b>이 나와요. 낱말을 넣으면 그 낱말이 들어간 일기를 형광펜으로 보여 주고(기분 이름 "슬픔"으로도 찾아져요), 달력에는 쓴 날마다 기분 이모지(없으면 📝)가 찍혀요. 결과나 날짜를 누르면 그날 일기로 가요. 아직 오지 않은 날은 못 써요</li>

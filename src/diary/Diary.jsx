@@ -1,6 +1,6 @@
 // =====================================================================
 // 📔 내 일기: 나만 보는 하루 한 편 (미션 그룹·여행방과 상관없음)
-//   - DiaryCard: 방 목록 화면 맨 아래 칸 (오늘 날짜·요일, 오늘 일기 미리보기)
+//   - DiaryAppIcon: 방 목록 맨 아래 박스 줄의 일기 박스 (오늘 날짜·요일, 안 썼으면 빨간 점)
 //   - DiaryScreen: 일기장 (오늘 쓰기, 검색, 달력, 그달 일기 목록)
 // 날짜는 한국 시간 기준. 자정이 지나면 화면을 켜 둔 채로도 날짜·요일이 바로 바뀐다.
 // =====================================================================
@@ -48,33 +48,20 @@ export function useTodayKST() {
   return today;
 }
 
-/** 방 목록 화면 맨 아래 📔 내 일기 칸 */
-export function DiaryCard({ onOpen }) {
+/** 아래 박스 줄의 📔 일기 박스: 오늘 날짜·요일(자정에 바뀜) + 오늘 안 썼으면 빨간 점 */
+export function DiaryAppIcon() {
   const today = useTodayKST();
-  const [entry, setEntry] = useState(undefined); // undefined: 불러오는 중, null: 아직 안 씀
-  const [count, setCount] = useState(0);
+  const [wrote, setWrote] = useState(true); // 불러오기 전에는 점을 안 띄운다
   useEffect(() => {
-    api.myDiary()
-      .then((xs) => { setEntry(xs.find((x) => x.day === today) || null); setCount(xs.length); })
-      .catch(() => setEntry(null));
+    api.myDiary().then((xs) => setWrote(xs.some((x) => x.day === today))).catch(() => setWrote(true));
   }, [today]);
-
+  const dow = dayText(today).slice(-2, -1);
   return (
-    <button className="card diary-card" onClick={onOpen}>
-      <div className="diary-card-head">
-        <b>📔 내 일기</b>
-        <span className="muted small">{dayText(today)} 오늘</span>
-      </div>
-      {entry ? (
-        <span className="diary-card-body">
-          {entry.mood && <span className="diary-mood-sm">{MOOD[entry.mood].icon}</span>}
-          <span className="diary-preview">{entry.body}</span>
-        </span>
-      ) : (
-        <span className="muted">{entry === undefined ? '불러오는 중…' : '오늘 하루는 어땠어요? 눌러서 적어 보세요 ✏️'}</span>
-      )}
-      <span className="muted small">나만 볼 수 있어요{count ? ` · 지금까지 ${count}편` : ''} ›</span>
-    </button>
+    <span className="dock-date" aria-label={`${dayText(today)} 일기${wrote ? '' : ', 오늘 아직 안 씀'}`}>
+      <b>{Number(today.slice(8))}</b>
+      <small>{dow}</small>
+      {!wrote && <i className="dock-dot" />}
+    </span>
   );
 }
 

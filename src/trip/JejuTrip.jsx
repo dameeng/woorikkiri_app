@@ -10,8 +10,9 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { api } from '../api';
 import { season } from './season';
-import { CAT, TRIP_DATES, md, hm, setTripDates } from './common';
+import { CAT, TRIP_DATES, md, hm, setTripDates, defaultDay } from './common';
 import TripSchedule from './TripSchedule';
+import TripMoney from './TripMoney';
 import TripChat from './TripChat';
 import TripSettings from './TripSettings';
 
@@ -348,18 +349,21 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
   const loadPicks = useCallback(() => api.tripPicks(trip.id).then(setPicks).catch((e) => setError(e.message)), [trip.id]);
   useEffect(() => { loadPicks(); }, [loadPicks]);
 
-  // 사람별 여행 정보(이름·도착·떠남)와 숙소·고정 일정
+  // 사람별 여행 정보(이름·도착·떠남), 숙소·일정, 경비, 메모
   const [infos, setInfos] = useState([]);
   const [events, setEvents] = useState([]);
+  const [expenses, setExpenses] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [day, setDay] = useState(() => defaultDay()); // 📅 하루별 탭에서 보고 있는 날
   const loadPlan = useCallback(
-    () => Promise.all([api.tripMembers(trip.id), api.tripEvents(trip.id)])
-      .then(([i, e]) => { setInfos(i); setEvents(e); })
+    () => Promise.all([api.tripMembers(trip.id), api.tripEvents(trip.id), api.tripExpenses(trip.id), api.tripNotes(trip.id)])
+      .then(([i, e, x, n]) => { setInfos(i); setEvents(e); setExpenses(x); setNotes(n); })
       .catch((e) => setError(e.message)),
     [trip.id]
   );
   useEffect(() => { loadPlan(); }, [loadPlan]);
-  // 탭을 바꿀 때마다 친구들이 바꾼 일정을 새로 불러온다
-  useEffect(() => { if (tab === 'plan' || tab === 'map') loadPlan(); }, [tab, loadPlan]);
+  // 탭을 바꿀 때마다 친구들이 바꾼 일정·경비를 새로 불러온다
+  useEffect(() => { if (tab === 'plan' || tab === 'map' || tab === 'money') loadPlan(); }, [tab, loadPlan]);
 
   // 여행방에 들어온 사람들 (미션 그룹과 상관없이 초대코드로 들어온 사람)
   const members = useMemo(() => infos.map((i) => ({ id: i.userId, nickname: i.nickname })), [infos]);
@@ -445,6 +449,17 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
   const saveMember = async (v) => { await api.saveTripMember(user.id, trip.id, v); await loadPlan(); };
   const saveEvent = async (ev) => { await api.saveTripEvent(trip.id, ev); await loadPlan(); };
   const deleteEvent = async (id) => { await api.deleteTripEvent(id); await loadPlan(); };
+  const saveExpense = async (x) => { await api.saveTripExpense(trip.id, x); await loadPlan(); };
+  const deleteExpense = async (id) => { await api.deleteTripExpense(id); await loadPlan(); };
+  const addNote = async (d, body) => { await api.addTripNote(trip.id, d, body); await loadPlan(); };
+  const toggleNote = async (id, done) => {
+    setNotes((xs) => xs.map((n) => (n.id === id ? { ...n, done } : n))); // 화면 먼저
+    try { await api.setTripNoteDone(id, done); } catch (e) { setError(e.message); loadPlan(); }
+  };
+  const deleteNote = async (id) => {
+    try { await api.deleteTripNote(id); await loadPlan(); } catch (e) { setError(e.message); }
+  };
+  const infoOf = (id) => infos.find((i) => i.userId === id);
 
   // 여행방 이름·방장이 바뀌면 화면에도 바로 반영 (⚙️ 설정 탭)
   const [room, setRoom] = useState(trip);
@@ -471,6 +486,13 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
     return places.filter((p) => (listWho === 'me' ? levelOf(p.id) : pickMap.has(p.id)));
   }, [places, listWho, levelOf, pickMap]);
   const myCounts = LEVELS.map((l) => ({ ...l, n: (places || []).filter((p) => levelOf(p.id) === l.id).length }));
+  // 🗺 장소 탭 안에서 지도 ↔ 고른 곳 목록 바꾸기
+  const placeSwitch = (
+    <div className="trip-seg">
+      <button className={tab === 'map' ? 'on' : ''} onClick={() => setTab('map')}>🗺 지도</button>
+      <button className={tab === 'list' ? 'on' : ''} onClick={() => setTab('list')}>⭐ 고른 곳 {pickMap.size > 0 ? pickMap.size : ''}</button>
+    </div>
+  );
 
   return (
     <div className={`page with-tabs trip ${tab === 'chat' ? 'chat-open' : ''}`}>
@@ -485,6 +507,7 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
 
       {places && (
         <div style={{ display: tab === 'map' ? 'contents' : 'none' }}>
+          {placeSwitch}
           {free && (
             <PlaceSearch
               places={places} center={center} busy={busy} onAdd={addPlace}
@@ -556,6 +579,7 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
 
       {places && tab === 'list' && (
         <>
+          {placeSwitch}
           <section className="card stack">
             <div className="theme-pick">
               <button className={`chip ${listWho === 'me' ? 'on' : ''}`} onClick={() => setListWho('me')}>내가 고른 곳</button>
@@ -599,7 +623,17 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
       {places && tab === 'plan' && (
         <TripSchedule
           user={user} members={members} nameOf={nameOf} infos={infos} events={events} places={places}
+          expenses={expenses} notes={notes} day={day} onDay={setDay}
           onSaveMember={saveMember} onSaveEvent={saveEvent} onDeleteEvent={deleteEvent} onOpenPlace={showOnMap}
+          onSaveExpense={saveExpense} onDeleteExpense={deleteExpense}
+          onAddNote={addNote} onToggleNote={toggleNote} onDeleteNote={deleteNote} onOpenMoney={() => setTab('money')}
+        />
+      )}
+
+      {tab === 'money' && (
+        <TripMoney
+          user={user} members={members} nameOf={nameOf} infoOf={infoOf} expenses={expenses}
+          onSave={saveExpense} onDelete={deleteExpense} onOpenDay={(d) => { setDay(d); setTab('plan'); }}
         />
       )}
 
@@ -619,8 +653,8 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
       )}
 
       <nav className="tabs">
-        {[['map', '🗺', '지도'], ['list', '⭐', '고른 곳'], ['plan', '📅', '일정'], ['chat', '💬', '채팅'], ['settings', '⚙️', '설정']].map(([id, icon, label]) => (
-          <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
+        {[['map', '🗺', '장소'], ['plan', '📅', '하루별'], ['money', '💰', '정산'], ['chat', '💬', '채팅'], ['settings', '⚙️', '설정']].map(([id, icon, label]) => (
+          <button key={id} className={tab === id || (id === 'map' && tab === 'list') ? 'on' : ''} onClick={() => setTab(id)}>
             <span>{icon}</span>
             {label}
           </button>

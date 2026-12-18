@@ -572,6 +572,46 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .trip-find-row { border: 1px solid var(--line); border-radius: 10px; }
 .trip-everyone { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
 .trip-everyone-row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+/* 📅 하루별: 날짜 고르기, 메모, 전날·다음 날 */
+.trip-days { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 4px 0 6px; margin: 0 -2px; }
+.trip-day-chip {
+  flex: none; position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 72px;
+  padding: 7px 10px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--card); color: var(--text); font: inherit; cursor: pointer;
+}
+.trip-day-chip small { font-size: 11px; color: var(--muted); }
+.trip-day-chip b { font-size: 13px; }
+.trip-day-chip.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.trip-day-chip.on small { color: rgba(255, 255, 255, 0.85); }
+.trip-day-dot { position: absolute; top: 6px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: #f0a500; }
+.trip .link.left { align-self: flex-start; }
+.trip-note-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; }
+.trip-note-row label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
+.trip-note-row input { width: 18px; height: 18px; flex: none; accent-color: var(--primary); }
+.trip-note-row.done span { text-decoration: line-through; color: var(--muted); }
+.trip-day-nav { display: flex; justify-content: space-between; }
+/* 🗺 장소 탭: 지도 ↔ 고른 곳 */
+.trip-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: var(--sunken); }
+.trip-seg button { font: inherit; font-size: 14px; font-weight: 600; padding: 8px; border: none; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
+.trip-seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+/* 💰 경비 · 정산 */
+.trip-money-row {
+  font: inherit; color: var(--text); text-align: left; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 9px 10px; border-radius: 12px; border: none; background: var(--sunken); cursor: pointer;
+}
+.trip-each { color: var(--primary); margin-left: 6px; }
+.trip-select { padding: 10px; font: inherit; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); }
+.trip-my-balance { padding: 10px 12px; border-radius: 12px; background: var(--sunken); font-weight: 700; }
+.trip-my-balance.get { background: #e3f7ee; color: #00875a; }
+.trip-my-balance.give { background: #fdecef; color: #d63358; }
+:root[data-theme='dark'] .trip-my-balance.get { background: #183a2c; color: #5fd3a0; }
+:root[data-theme='dark'] .trip-my-balance.give { background: #3d1d25; color: #ff8fa6; }
+.trip-transfer { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 12px; background: var(--sunken); font-size: 15px; }
+.trip-transfer.mine { outline: 2px solid var(--primary); }
+.trip-balance { display: grid; grid-template-columns: 1.1fr 1fr 1fr 1fr; gap: 4px; font-size: 13px; text-align: right; }
+.trip-balance span:first-child { text-align: left; font-weight: 600; }
+.trip-balance.head { color: var(--muted); font-size: 12px; }
+.trip-balance .plus { color: #00a884; font-weight: 700; }
+.trip-balance .minus { color: #e84393; font-weight: 700; }
 .trip-plan-pin { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 17px; background: #fff; border: 3px solid #f0a500; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35); }
 
 /* 💬 채팅 */

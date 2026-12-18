@@ -675,6 +675,46 @@ export const api = {
       tripSystem(db, e.tripId, db.session, `${tripName(db, e.tripId, db.session)}님이 ${md(e.startAt)} ${e.kind === 'stay' ? '숙소' : '일정'} "${e.title}"을(를) 지웠어요`);
     }),
 
+  tripExpenses: (tripId) =>
+    run((db) => (db.tripExpenses || []).filter((x) => x.tripId === tripId).sort((a, b) => a.day.localeCompare(b.day)), false),
+
+  saveTripExpense: (tripId, x) =>
+    run((db) => {
+      const title = x.title?.trim();
+      if (!title) throw new ApiError('어디에 썼는지 적어 주세요');
+      if (!(x.amount >= 1 && x.amount <= 100000000)) throw new ApiError('금액을 확인해 주세요');
+      if (!x.people?.length) throw new ApiError('나눌 사람을 한 명 이상 골라 주세요');
+      db.tripExpenses = db.tripExpenses || [];
+      const row = { day: x.day, title, amount: x.amount, payer: x.payer, people: x.people, tripId };
+      if (x.id) db.tripExpenses = db.tripExpenses.map((e) => (e.id === x.id ? { ...e, ...row } : e));
+      else db.tripExpenses.push({ ...row, id: uid() });
+    }),
+
+  deleteTripExpense: (id) =>
+    run((db) => {
+      db.tripExpenses = (db.tripExpenses || []).filter((x) => x.id !== id);
+    }),
+
+  tripNotes: (tripId) => run((db) => (db.tripNotes || []).filter((n) => n.tripId === tripId), false),
+
+  addTripNote: (tripId, day, body) =>
+    run((db) => {
+      const b = body.trim();
+      if (!b) throw new ApiError('메모를 입력해 주세요');
+      if (b.length > 100) throw new ApiError('메모는 100자까지 쓸 수 있어요');
+      db.tripNotes = [...(db.tripNotes || []), { id: uid(), tripId, day, body: b, done: false }];
+    }),
+
+  setTripNoteDone: (id, done) =>
+    run((db) => {
+      db.tripNotes = (db.tripNotes || []).map((n) => (n.id === id ? { ...n, done } : n));
+    }),
+
+  deleteTripNote: (id) =>
+    run((db) => {
+      db.tripNotes = (db.tripNotes || []).filter((n) => n.id !== id);
+    }),
+
   tripMessages: (tripId) => run((db) => (db.tripMessages || []).filter((m) => m.tripId === tripId).slice(-200), false),
 
   sendTripMessage: (userId, tripId, body, placeId) =>

@@ -1,9 +1,10 @@
 // =====================================================================
-// 📅 일정 탭: 날짜별로 누가 여행에 있는지, 숙소, 고정 일정(누가 가는지)을 보여 주고 고친다.
+// 📅 하루별 탭: 날짜를 고르면 그날 함께하는 사람, 숙소, 일정, 경비, 메모를 한 화면에서 보고 고친다.
 // 사람마다 여행 이름 · 도착 · 떠나는 시각이 다를 수 있다.
 // =====================================================================
 import { useMemo, useState } from 'react';
 import { CAT, DAY_LOAD, FIRST, LAST, PRESETS, TRIP_DAYS, dayLabel, hm, md, presentOn, searchPlaces } from './common';
+import { ExpenseEditor, ExpenseRow, won } from './TripMoney';
 
 // 마지막 날(떠나는 날). 여행방마다 날짜가 달라서 그때그때 계산한다
 const lastDay = () => TRIP_DAYS[TRIP_DAYS.length - 1];
@@ -200,7 +201,7 @@ function EventEditor({ initial, places, members, nameOf, infoOf, onSave, onDelet
   };
 
   return (
-    <Sheet title={`${isStay ? '숙소' : '고정 일정'} ${initial.id ? '고치기' : '추가'}`} onClose={onClose}>
+    <Sheet title={`${isStay ? '숙소' : '일정'} ${initial.id ? '고치기' : '추가'}`} onClose={onClose}>
       {!isStay && !initial.id && PRESETS.length > 0 && (
         <div className="trip-field">
           <span>자주 쓰는 일정</span>
@@ -279,24 +280,96 @@ function EventEditor({ initial, places, members, nameOf, infoOf, onSave, onDelet
   );
 }
 
-export default function TripSchedule({ user, members, nameOf, infos, events, places, onSaveMember, onSaveEvent, onDeleteEvent, onOpenPlace }) {
-  const [who, setWho] = useState('all'); // 'all' | 사람 id
-  const [editing, setEditing] = useState(null); // { type: 'me' } | { type: 'event', ev }
+/** 📝 그날 메모·준비물 (체크리스트) */
+function DayNotes({ notes, onAdd, onToggle, onDelete }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const add = async (e) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onAdd(text);
+      setText('');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {notes.map((n) => (
+        <div key={n.id} className={`trip-note-row ${n.done ? 'done' : ''}`}>
+          <label>
+            <input type="checkbox" checked={n.done} onChange={() => onToggle(n.id, !n.done)} />
+            <span>{n.body}</span>
+          </label>
+          <button className="link small" aria-label="메모 지우기" onClick={() => onDelete(n.id)}>✕</button>
+        </div>
+      ))}
+      <form className="trip-search-row" onSubmit={add}>
+        <input placeholder="예: 렌터카 예약번호, 아이젠 챙기기" value={text} maxLength={100} onChange={(e) => setText(e.target.value)} />
+        <button className="btn small" disabled={busy || !text.trim()}>추가</button>
+      </form>
+      {error && <div className="error small">{error}</div>}
+    </>
+  );
+}
+
+/**
+ * 📅 하루별 탭: 위에서 날짜를 고르면 그날의
+ * 👥 함께하는 사람 · 🛏 숙소 · 📅 일정 · 💰 경비 · 📝 메모 가 한 화면에 보인다.
+ */
+export default function TripSchedule({
+  user, members, nameOf, infos, events, places, expenses, notes, day, onDay,
+  onSaveMember, onSaveEvent, onDeleteEvent, onOpenPlace, onSaveExpense, onDeleteExpense, onAddNote, onToggleNote, onDeleteNote, onOpenMoney,
+}) {
+  const [editing, setEditing] = useState(null); // { type: 'me' } | { type: 'event', ev } | { type: 'money', x }
   const infoOf = (id) => infos.find((i) => i.userId === id);
   const myInfo = infoOf(user.id);
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
+  const presentAll = (d) => members.filter((m) => presentOn(infoOf(m.id), d)).map((m) => m.id);
 
-  const shows = (ev) => who === 'all' || ev.people.includes(who);
-  const stays = events.filter((e) => e.kind === 'stay');
-  const fixed = events.filter((e) => e.kind === 'fixed');
-  const presentAll = (day) => members.filter((m) => presentOn(infoOf(m.id), day)).map((m) => m.id);
-
-  const newEvent = (kind, day) => ({
-    kind, title: '', people: presentAll(day),
-    startAt: `${day}T${kind === 'stay' ? '15:00' : '10:00'}`,
-    endAt: kind === 'stay' ? `${TRIP_DAYS[Math.min(TRIP_DAYS.indexOf(day) + 1, TRIP_DAYS.length - 1)]}T11:00` : `${day}T12:00`,
+  const newEvent = (kind, d) => ({
+    kind, title: '', people: presentAll(d),
+    startAt: `${d}T${kind === 'stay' ? '15:00' : '10:00'}`,
+    endAt: kind === 'stay' ? `${TRIP_DAYS[Math.min(TRIP_DAYS.indexOf(d) + 1, TRIP_DAYS.length - 1)]}T11:00` : `${d}T12:00`,
   });
   const edit = (ev) => setEditing({ type: 'event', ev: { ...ev, placeName: byId.get(ev.placeId)?.name } });
+
+  const i = TRIP_DAYS.indexOf(day);
+  const last = day === lastDay();
+  const here = presentAll(day);
+  const nightStays = last ? [] : events.filter((s) => s.kind === 'stay' && s.startAt.slice(0, 10) <= day && day < s.endAt.slice(0, 10));
+  const dayFixed = events.filter((e) => e.kind === 'fixed' && e.startAt.slice(0, 10) === day);
+  // 도착·떠남은 사람별 여행 정보에서 자동으로 보여 준다
+  const moves = members.flatMap((m) => {
+    const inf = infoOf(m.id);
+    const out = [];
+    if (inf?.arriveAt?.startsWith(day)) out.push({ t: hm(inf.arriveAt), text: `${nameOf(m.id)} 도착`, id: m.id, icon: '🛬' });
+    if (inf?.leaveAt?.startsWith(day)) out.push({ t: hm(inf.leaveAt), text: `${nameOf(m.id)} 떠남`, id: m.id, icon: '🛫' });
+    return out;
+  });
+  const items = [
+    ...moves.map((x) => ({ key: x.icon + x.id, at: x.t, node: <div className="trip-move">{x.icon} {x.t} {x.text}</div> })),
+    ...dayFixed.map((e) => ({
+      key: e.id, at: hm(e.startAt),
+      node: (
+        <button className="trip-event" onClick={() => edit(e)}>
+          <span className="trip-event-title">{hm(e.startAt)}~{hm(e.endAt)} {e.title}</span>
+          {e.memo && <span className="muted small">{e.memo}</span>}
+          <People ids={e.people} members={members} nameOf={nameOf} day={day} infoOf={infoOf} />
+        </button>
+      ),
+    })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  const load = dayFixed.find((e) => e.dayLoad)?.dayLoad;
+  const dayMoney = expenses.filter((x) => x.day === day);
+  const dayNotes = notes.filter((n) => n.day === day);
+  const notPresent = members.filter((m) => !here.includes(m.id));
 
   return (
     <>
@@ -310,87 +383,88 @@ export default function TripSchedule({ user, members, nameOf, infos, events, pla
           </div>
           <button className="btn small" onClick={() => setEditing({ type: 'me' })}>{myInfo ? '고치기' : '정하기'}</button>
         </div>
-        <div className="chips-scroll">
-          <button className={`chip ${who === 'all' ? 'on' : ''}`} onClick={() => setWho('all')}>모두</button>
-          <button className={`chip ${who === user.id ? 'on' : ''}`} onClick={() => setWho(user.id)}>내 일정만</button>
-          {members.filter((m) => m.id !== user.id).map((m) => (
-            <button key={m.id} className={`chip ${who === m.id ? 'on' : ''}`} onClick={() => setWho(m.id)}>{nameOf(m.id)}</button>
-          ))}
-        </div>
       </section>
 
-      {TRIP_DAYS.map((day, i) => {
-        const here = presentAll(day);
-        if (who !== 'all' && !here.includes(who)) {
+      {/* 날짜 고르기: 가로로 넘긴다 */}
+      <div className="trip-days chips-scroll">
+        {TRIP_DAYS.map((d, k) => {
+          const has = events.some((e) => e.kind === 'fixed' && e.startAt.startsWith(d)) || expenses.some((x) => x.day === d) || notes.some((n) => n.day === d);
           return (
-            <section key={day} className="card trip-day off">
-              <b>{dayLabel(day)}</b> <span className="muted small">{nameOf(who)}님은 이날 여행에 없어요</span>
-            </section>
+            <button key={d} className={`trip-day-chip ${d === day ? 'on' : ''}`} onClick={() => onDay(d)}>
+              <small>{k + 1}일차</small>
+              <b>{dayLabel(d)}</b>
+              {has && <i className="trip-day-dot" />}
+            </button>
           );
-        }
-        const nightStays = day === lastDay() ? [] : stays.filter((s) => s.startAt.slice(0, 10) <= day && day < s.endAt.slice(0, 10));
-        const dayFixed = fixed.filter((e) => e.startAt.slice(0, 10) === day);
-        // 도착·떠남은 사람별 여행 정보에서 자동으로 보여 준다
-        const moves = members.flatMap((m) => {
-          const inf = infoOf(m.id);
-          const out = [];
-          if (inf?.arriveAt?.startsWith(day)) out.push({ t: hm(inf.arriveAt), text: `${nameOf(m.id)} 도착`, id: m.id, icon: '🛬' });
-          if (inf?.leaveAt?.startsWith(day)) out.push({ t: hm(inf.leaveAt), text: `${nameOf(m.id)} 떠남`, id: m.id, icon: '🛫' });
-          return out;
-        }).filter((x) => who === 'all' || x.id === who);
-        const items = [
-          ...moves.map((x) => ({ key: x.icon + x.id, at: x.t, node: <div className="trip-move">{x.icon} {x.t} {x.text}</div> })),
-          ...dayFixed.filter(shows).map((e) => ({
-            key: e.id, at: hm(e.startAt),
-            node: (
-              <button className="trip-event" onClick={() => edit(e)}>
-                <span className="trip-event-title">📌 {hm(e.startAt)}~{hm(e.endAt)} {e.title}</span>
-                {e.memo && <span className="muted small">{e.memo}</span>}
-                <People ids={e.people} members={members} nameOf={nameOf} day={day} infoOf={infoOf} />
-              </button>
-            ),
-          })),
-        ].sort((a, b) => a.at.localeCompare(b.at));
-        const load = dayFixed.find((e) => e.dayLoad)?.dayLoad;
+        })}
+      </div>
 
-        return (
-          <section key={day} className="card stack trip-day">
-            <div className="trip-card-head">
-              <b>{dayLabel(day)} <span className="muted small">{i + 1}일차</span></b>
-              <span className="muted small">{here.length}명</span>
-            </div>
-            <People ids={here} members={members} nameOf={nameOf} />
-            {day !== lastDay() && (
-              nightStays.filter(shows).length ? nightStays.filter(shows).map((s) => (
-                <button key={s.id} className="trip-event stay" onClick={() => edit(s)}>
-                  <span className="trip-event-title">🛏 {s.title} <span className="muted small">{md(s.startAt)} ~ {md(s.endAt)}</span></span>
-                  <People ids={s.people} members={members} nameOf={nameOf} onlyListed />
-                </button>
-              )) : (
-                <button className="trip-event stay todo" onClick={() => setEditing({ type: 'event', ev: newEvent('stay', day) })}>
-                  <span>🛏 이날 밤 숙소를 정해 주세요</span><span className="chip on">정하기</span>
-                </button>
-              )
-            )}
-            {items.map((x) => <div key={x.key}>{x.node}</div>)}
-            {load && <div className="muted small">그날 남은 시간: {DAY_LOAD[load]}</div>}
-            <div className="trip-day-add">
-              <button className="link small" onClick={() => setEditing({ type: 'event', ev: newEvent('fixed', day) })}>+ 고정 일정</button>
-              {day !== lastDay() && nightStays.length > 0 && (
-                <button className="link small" onClick={() => setEditing({ type: 'event', ev: newEvent('stay', day) })}>+ 숙소 따로</button>
-              )}
-              {dayFixed.some((e) => e.lat) && (
-                <button className="link small" onClick={() => onOpenPlace(dayFixed.find((e) => e.lat))}>🗺 지도에서 보기</button>
-              )}
-            </div>
-          </section>
-        );
-      })}
+      <section className="card stack trip-day">
+        <div className="trip-card-head">
+          <h3>{dayLabel(day)} <span className="muted small">{i + 1}일차</span></h3>
+          <span className="muted small">👥 {here.length}명</span>
+        </div>
+        <People ids={here} members={members} nameOf={nameOf} />
+        {notPresent.length > 0 && <div className="muted small">이날 없음: {notPresent.map((m) => nameOf(m.id)).join(', ')}</div>}
+      </section>
 
       <section className="card stack">
-        <h3>🤖 자동 일정 짜기</h3>
-        <p className="muted small">다음 단계에서 만들어요. 고른 곳(⭐👍💤)을 날짜별 숙소와 가까운 곳끼리 묶고, 고정 일정을 피해서 동선을 짜 줄 거예요.</p>
+        <h3>🛏 숙소</h3>
+        {last ? (
+          <p className="muted small">마지막 날이라 숙소가 없어요.</p>
+        ) : nightStays.length ? (
+          <>
+            {nightStays.map((s) => (
+              <button key={s.id} className="trip-event stay" onClick={() => edit(s)}>
+                <span className="trip-event-title">{s.title} <span className="muted small">{md(s.startAt)} ~ {md(s.endAt)}</span></span>
+                {s.memo && <span className="muted small">{s.memo}</span>}
+                <People ids={s.people} members={members} nameOf={nameOf} onlyListed />
+              </button>
+            ))}
+            <button className="link small left" onClick={() => setEditing({ type: 'event', ev: newEvent('stay', day) })}>+ 숙소 따로 (다른 사람이 다른 곳에서 잘 때)</button>
+          </>
+        ) : (
+          <button className="trip-event stay todo" onClick={() => setEditing({ type: 'event', ev: newEvent('stay', day) })}>
+            <span>이날 밤 숙소를 정해 주세요</span><span className="chip on">정하기</span>
+          </button>
+        )}
       </section>
+
+      <section className="card stack">
+        <div className="trip-card-head">
+          <h3>📅 일정</h3>
+          <button className="btn small" onClick={() => setEditing({ type: 'event', ev: newEvent('fixed', day) })}>+ 일정</button>
+        </div>
+        {items.length === 0 && <p className="muted small">아직 일정이 없어요. 비행기·렌터카 같은 이동도 일정으로 넣어요.</p>}
+        {items.map((x) => <div key={x.key}>{x.node}</div>)}
+        {load && <div className="muted small">그날 남은 시간: {DAY_LOAD[load]}</div>}
+        {dayFixed.some((e) => e.lat) && (
+          <button className="link small left" onClick={() => onOpenPlace(dayFixed.find((e) => e.lat))}>🗺 지도에서 보기</button>
+        )}
+      </section>
+
+      <section className="card stack">
+        <div className="trip-card-head">
+          <h3>💰 경비 {dayMoney.length > 0 && <span className="muted small">{won(dayMoney.reduce((s, x) => s + x.amount, 0))}</span>}</h3>
+          <button className="btn small" onClick={() => setEditing({ type: 'money', x: { day } })}>+ 경비</button>
+        </div>
+        {dayMoney.length === 0 && <p className="muted small">이날 쓴 돈을 넣으면 💰 정산 탭에서 누가 누구에게 얼마 보낼지 계산해요.</p>}
+        {dayMoney.map((x) => <ExpenseRow key={x.id} x={x} nameOf={nameOf} onClick={() => setEditing({ type: 'money', x })} />)}
+        {expenses.length > 0 && <button className="link small left" onClick={onOpenMoney}>전체 정산 보기 ›</button>}
+      </section>
+
+      <section className="card stack">
+        <h3>📝 메모 · 준비물</h3>
+        <DayNotes
+          notes={dayNotes}
+          onAdd={(body) => onAddNote(day, body)} onToggle={onToggleNote} onDelete={onDeleteNote}
+        />
+      </section>
+
+      <div className="trip-day-nav">
+        <button className="btn small" disabled={i <= 0} onClick={() => onDay(TRIP_DAYS[i - 1])}>‹ 전날</button>
+        <button className="btn small" disabled={last} onClick={() => onDay(TRIP_DAYS[i + 1])}>다음 날 ›</button>
+      </div>
 
       {editing?.type === 'me' && (
         <MemberEditor me={user} myInfo={myInfo} members={members} nameOf={nameOf} infoOf={infoOf} onSave={onSaveMember} onClose={() => setEditing(null)} />
@@ -399,6 +473,12 @@ export default function TripSchedule({ user, members, nameOf, infos, events, pla
         <EventEditor
           initial={editing.ev} places={places} members={members} nameOf={nameOf} infoOf={infoOf}
           onSave={onSaveEvent} onDelete={onDeleteEvent} onClose={() => setEditing(null)}
+        />
+      )}
+      {editing?.type === 'money' && (
+        <ExpenseEditor
+          initial={editing.x} me={user.id} members={members} nameOf={nameOf} infoOf={infoOf}
+          onSave={onSaveExpense} onDelete={onDeleteExpense} onClose={() => setEditing(null)}
         />
       )}
     </>

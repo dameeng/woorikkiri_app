@@ -19,6 +19,12 @@ export function daysBetween(start, end) {
   return out;
 }
 
+/** 처음 보여 줄 날: 오늘이 여행 중이면 오늘, 아니면 첫날 */
+export function defaultDay() {
+  const t = ymd(new Date());
+  return TRIP_DAYS.includes(t) ? t : TRIP_DAYS[0];
+}
+
 /** 이 여행방의 날짜로 바꾼다 */
 export function setTripDates(trip) {
   const jeju = (trip.kind || 'jeju') === 'jeju';

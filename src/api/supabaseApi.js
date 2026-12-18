@@ -577,6 +577,40 @@ export const api = {
     check(await supabase.from('trip_events').delete().eq('id', id));
   },
 
+  /** 💰 경비: { id, day, title, amount, payer, people } */
+  tripExpenses: async (tripId) => {
+    const rows = check(await supabase.from('trip_expenses').select('*').eq('trip_id', tripId).order('day').order('created_at'));
+    return rows.map((r) => ({ id: r.id, day: r.day, title: r.title, amount: r.amount, payer: r.payer, people: r.people || [] }));
+  },
+
+  saveTripExpense: async (tripId, x) => {
+    const row = { day: x.day, title: x.title.trim(), amount: x.amount, payer: x.payer, people: x.people };
+    if (x.id) check(await supabase.from('trip_expenses').update(row).eq('id', x.id));
+    else check(await supabase.from('trip_expenses').insert({ ...row, trip_id: tripId }));
+  },
+
+  deleteTripExpense: async (id) => {
+    check(await supabase.from('trip_expenses').delete().eq('id', id));
+  },
+
+  /** 📝 메모·준비물: { id, day, body, done } */
+  tripNotes: async (tripId) => {
+    const rows = check(await supabase.from('trip_notes').select('id, day, body, done').eq('trip_id', tripId).order('created_at'));
+    return rows;
+  },
+
+  addTripNote: async (tripId, day, body) => {
+    check(await supabase.from('trip_notes').insert({ trip_id: tripId, day, body: body.trim() }));
+  },
+
+  setTripNoteDone: async (id, done) => {
+    check(await supabase.from('trip_notes').update({ done }).eq('id', id));
+  },
+
+  deleteTripNote: async (id) => {
+    check(await supabase.from('trip_notes').delete().eq('id', id));
+  },
+
   /** 여행 채팅 최근 200개 (오래된 것부터) */
   tripMessages: async (tripId) => {
     const rows = check(

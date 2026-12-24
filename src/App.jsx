@@ -13,6 +13,7 @@ import { compressImage } from './lib/image';
 import { DEFAULT_PREFS, currentSubscription, disablePush, enablePush, pushSupport } from './lib/push';
 import { DiaryScreen } from './diary/Diary';
 import AppDock from './home/AppDock';
+import { WakeScreen } from './wake/Wake';
 // 제주 여행 화면은 지도 라이브러리와 장소 파일이 커서, 들어갈 때만 불러온다
 const JejuTrip = lazy(() => import('./trip/JejuTrip'));
 
@@ -438,7 +439,7 @@ function Login({ onLogin }) {
 // ---------------------------------------------------------------------
 // 그룹 선택 / 만들기 / 참여
 // ---------------------------------------------------------------------
-function GroupPicker({ user, onPick, onTrip, onDiary, onLogout }) {
+function GroupPicker({ user, onPick, onTrip, onDockApp, onLogout }) {
   const [groups, setGroups] = useState([]);
   const [trips, setTrips] = useState([]);
   const [kind, setKind] = useState('mission'); // 새로 만들 방 종류: mission(미션 그룹) | trip(🍊 여행방)
@@ -541,7 +542,7 @@ function GroupPicker({ user, onPick, onTrip, onDiary, onLogout }) {
       {error && <div className="error">{error}</div>}
 
       {/* 맨 아래 고정 박스 줄: 나만 쓰는 작은 앱 (📔 일기 …) */}
-      <AppDock onOpen={(id) => { if (id === 'diary') onDiary(); }} />
+      <AppDock onOpen={onDockApp} />
 
       {IS_MOCK && (
         <section className="card demo">
@@ -2190,11 +2191,24 @@ function UsageGuide({ onBack }) {
           <ul>
             <li>로그인하면 나오는 방 목록 화면 <b>맨 아래 박스 줄</b>(스크롤해도 그 자리에 있어요)의 첫 칸 <b>일기</b>를 눌러요. 미션 그룹·여행방과 상관없는 <b>나만 보는 일기장</b>이에요. 친구도 방장도 못 봐요</li>
             <li>일기 박스에는 오늘 날짜와 요일이 보이고, <b>자정이 지나면 화면을 켜 둔 채로도 바로 다음 날로</b> 바뀌어요 (한국 시간 기준). 오늘 일기를 아직 안 썼으면 박스에 <b>빨간 점</b>이 찍혀요</li>
-            <li>박스 줄의 나머지 <b>준비 중</b> 칸에는 앞으로 나만 쓰는 작은 도구들이 하나씩 들어와요</li>
+            <li>박스 줄 두 번째 칸은 <b>⏰ 기상 미션</b>이고, 나머지 <b>준비 중</b> 칸에는 앞으로 나만 쓰는 작은 도구들이 하나씩 들어와요</li>
             <li>하루에 한 편이에요. <b>기분</b>(😄 최고 · 🙂 좋음 · 😐 그냥 · 😢 슬픔 · 😡 화남, 안 골라도 돼요)을 고르고 2000자까지 적어요. 같은 날 다시 쓰면 그날 일기가 고쳐져요</li>
             <li>일기장을 열면 맨 위가 <b>오늘 쓰기</b> 칸이고, 그 아래로 <b>지난 일기</b>가 최근 것부터 글 그대로 이어져요. 지난 일기를 누르면 위로 올라와 고칠 수 있어요</li>
             <li>오른쪽 위 <b>🔍 검색</b>을 누르면 <b>낱말 찾기</b>와 <b>달력</b>이 나와요. 낱말을 넣으면 그 낱말이 들어간 일기를 형광펜으로 보여 주고(기분 이름 "슬픔"으로도 찾아져요), 달력에는 쓴 날마다 기분 이모지(없으면 📝)가 찍혀요. 결과나 날짜를 누르면 그날 일기로 가요. 아직 오지 않은 날은 못 써요</li>
             <li>지우기를 누르면 그날 일기가 지워지고 되돌릴 수 없어요. 회원 탈퇴하면 일기도 모두 지워져요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="⏰ 기상 미션">
+          <ul>
+            <li>방 목록 맨 아래 박스 줄의 두 번째 칸 <b>기상</b>을 눌러요. 처음에는 <b>기상 시간 · 요일 · 인증 시간(5~30분) · 인증 방법</b>을 정해요. 기상 시간은 23시 전으로만 정할 수 있어요</li>
+            <li>아침에 앱을 열고 인증해요. <b>목표 30분 전부터</b> 인증할 수 있고, <b>목표 + 인증 시간 안</b>에 하면 성공, 그 뒤에 하면 <b>지각</b>으로 남아요. 시각은 휴대폰 시계가 아니라 <b>서버의 한국 시간</b>으로 재요</li>
+            <li>인증 방법: <b>📸 사진</b>(앱에서 바로 찍기, 세면대나 창밖처럼 일어나서 걸어가야 찍을 수 있는 곳) 또는 <b>🧮 암산 3문제</b>(틀리면 새 문제). 인증 화면에서 서로 바꿀 수 있어요. <b>사진은 어디에도 저장되지 않아요</b></li>
+            <li>인증 마감이 지나도 소식이 없으면 <b>나와 내가 고른 친구들</b>에게 알림이 가요(하루 한 번). 친구는 <b>👊 깨우기</b>로 내 폰에 알림을 보낼 수 있어요 (한 사람이 1분에 3번, 하루 30번까지). 인증하면 친구들에게 <b>기상 완료</b> 알림이 가요</li>
+            <li><b>깨워 줄 친구</b>는 ⚙️ 설정에서 미션 그룹·여행방을 같이 쓰는 사람 중 10명까지 골라요. 고른 친구는 내 기상 시간과 기록을 볼 수 있어요. 친구 쪽에서 <b>그만 깨우기</b>로 빠질 수도 있어요</li>
+            <li>기록에는 🔥 연속 성공(쉬는 요일은 건너뜀), 평균 기상 시각, 이번 달 성공 수, 달력(초록 = 제때 · 노랑 = 지각 · 빨강 = 못 함)이 나와요. 미션을 시작한 날부터 세요</li>
+            <li>박스에는 기상 시간과 🔥 연속 일수가 보이고, <b>지금 인증할 시간</b>이거나 <b>깨워 줄 친구가 늦잠</b> 중이면 빨간 점이 찍혀요</li>
+            <li>알림은 이 기기 알림을 켜야 와요. 웹앱은 꺼져 있을 때 알람 소리를 낼 수 없으니 <b>휴대폰 기본 알람도 같은 시간</b>에 맞춰 두세요</li>
           </ul>
         </GuideSection>
 
@@ -2673,7 +2687,16 @@ export default function App() {
   const [group, setGroup] = useState(null);
   const [recovering, setRecovering] = useState(false);
   const [trip, setTrip] = useState(null); // 🍊 연 제주 여행방
-  const [diary, setDiary] = useState(false); // 📔 일기장 열림
+  // 아래 박스 줄에서 연 작은 앱 ('diary' | 'wake' | null). 기상 알림을 눌러 들어오면 바로 기상 미션
+  const [dockApp, setDockApp] = useState(() => (new URLSearchParams(location.search).get('open') === 'wake' ? 'wake' : null));
+
+  useEffect(() => {
+    if (location.search.includes('open=')) history.replaceState(null, '', location.pathname);
+    // 앱이 열려 있을 때 기상 알림을 누르면 서비스 워커가 알려 준다
+    const onMsg = (e) => { if (e.data?.open === 'wake') { setTrip(null); setGroup(null); setDockApp('wake'); } };
+    navigator.serviceWorker?.addEventListener('message', onMsg);
+    return () => navigator.serviceWorker?.removeEventListener('message', onMsg);
+  }, []);
 
   useEffect(() => {
     const refresh = () => api.currentUser().then(setUser).catch(() => setUser(null));
@@ -2684,7 +2707,7 @@ export default function App() {
     });
   }, []);
 
-  const logout = async () => { await api.logout(); setGroup(null); setDiary(false); setUser(null); };
+  const logout = async () => { await api.logout(); setGroup(null); setDockApp(null); setUser(null); };
   const leaveToPicker = useCallback(() => setGroup(null), []);
   const switchUser = async (u) => {
     const nu = await api.login(u.nickname);
@@ -2698,8 +2721,9 @@ export default function App() {
   if (!user) return IS_MOCK ? <Login onLogin={setUser} /> : <RealLogin />;
   if (user.needsNickname) return <NicknameSetup user={user} onDone={setUser} onLogout={logout} />;
   if (trip) return <TripScreen user={user} trip={trip} onExit={() => setTrip(null)} />;
-  if (diary) return <DiaryScreen key={user.id} onBack={() => setDiary(false)} />;
-  if (!group) return <GroupPicker user={user} onPick={setGroup} onTrip={setTrip} onDiary={() => setDiary(true)} onLogout={logout} />;
+  if (dockApp === 'diary') return <DiaryScreen key={user.id} onBack={() => setDockApp(null)} />;
+  if (dockApp === 'wake') return <WakeScreen key={user.id} user={user} onBack={() => setDockApp(null)} />;
+  if (!group) return <GroupPicker user={user} onPick={setGroup} onTrip={setTrip} onDockApp={setDockApp} onLogout={logout} />;
   return (
     <GroupHome
       key={`${user.id}-${group.id}`}

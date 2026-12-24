@@ -592,6 +592,39 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .dock-date { display: flex; flex-direction: column; align-items: center; line-height: 1; }
 .dock-date b { font-size: 20px; }
 .dock-date small { font-size: 11px; margin-top: 3px; opacity: 0.9; }
+.dock-time { font-size: 13px !important; letter-spacing: -0.3px; }
+
+/* ⏰ 기상 미션 */
+.wake-today { display: flex; flex-direction: column; gap: 8px; text-align: center; }
+.wake-today.late { border: 2px solid #ff4d6d; }
+.wake-today.done { border: 2px solid #f6c344; }
+.wake-big { font-size: 44px; font-weight: 800; letter-spacing: -1px; line-height: 1.1; }
+.wake-big small { font-size: 22px; color: var(--muted); }
+.wake-check { display: flex; flex-direction: column; gap: 8px; align-items: center; margin-top: 4px; }
+.wake-photo { width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; }
+.wake-math { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.wake-q { font-size: 30px; font-weight: 800; }
+.wake-math input { font-size: 24px; text-align: center; }
+.wake-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; margin-bottom: 12px; }
+.wake-stats div { display: flex; flex-direction: column; gap: 2px; background: var(--bg); border-radius: 12px; padding: 10px 4px; }
+.wake-stats b { font-size: 18px; }
+.wake-stats span { font-size: 12px; color: var(--muted); }
+.wake-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; margin-bottom: 8px; }
+.wake-day { font-size: 13px; padding: 6px 0; border-radius: 8px; background: var(--bg); color: var(--muted); }
+.wake-day.ok { background: #d3f9d8; color: #2b8a3e; font-weight: 700; }
+.wake-day.late { background: #fff3bf; color: #b7791f; font-weight: 700; }
+.wake-day.miss { background: var(--danger-soft); color: #d63031; }
+.wake-day.today { outline: 2px solid var(--primary); }
+.wake-settings { display: flex; flex-direction: column; gap: 12px; }
+.wake-settings label, .wake-field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.wake-settings label.wake-switch { flex-direction: row; align-items: center; gap: 8px; }
+.wake-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wake-intro { background: var(--primary-soft); padding: 12px; border-radius: 12px; line-height: 1.5; }
+.wake-friend { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.wake-friend:first-of-type { border-top: none; }
+.wake-friend.late b { color: #d63031; }
+.wake-tip { text-align: center; padding: 0 8px; }
+.wake-push { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; border: 1.5px solid var(--line-strong); }
 .dock-dot { position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #ff4d6d; border: 2px solid var(--card); }
 .diary-today { font-size: 12px; font-weight: 700; color: #fff; background: var(--primary); border-radius: 99px; padding: 2px 8px; vertical-align: middle; }
 .diary-moods { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }

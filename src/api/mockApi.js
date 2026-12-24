@@ -736,8 +736,10 @@ export const api = {
       if (label.length > 20) throw new ApiError('이름은 20자까지 쓸 수 있어요');
       const me = db.session;
       const list = db.wakeAlarms || [];
+      const sound = a.sound || 'system';
+      if (!(sound === 'system' || /^app:(siren|beep|bell|rising|morning)$/.test(sound) || sound.startsWith('uri:'))) throw new ApiError('알람 소리가 올바르지 않아요');
       const { wakeTime, windowMin, method, level, mathCount, enabled } = a;
-      const fields = { label, wakeTime, days: [...a.days].sort(), windowMin, method, level, mathCount, enabled };
+      const fields = { label, wakeTime, days: [...a.days].sort(), windowMin, method, level, mathCount, enabled, sound, soundName: (a.soundName || '').slice(0, 100) };
       if (a.id) {
         const old = list.find((x) => x.id === a.id && x.userId === me);
         if (!old) throw new ApiError('알람을 찾을 수 없어요');

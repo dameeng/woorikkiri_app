@@ -2142,7 +2142,7 @@ create trigger check_diary_entry before insert or update on public.diary_entries
 revoke execute on function public.check_diary_entry() from public, anon, authenticated;
 
 -- =====================================================================
--- 23. (021, 022, 023) ⏰ 기상 미션 (나만 쓰는 기상 알람 인증)
+-- 23. (021, 022, 023, 024) ⏰ 기상 미션 (나만 쓰는 기상 알람 인증)
 --   알람은 한 사람에 10개까지, 알람마다 시간·요일·방법·난이도·켜기를 따로 정한다.
 --   인증 방법: 🧮 암산(난이도·문제 수) / ⌨️ 따라 쓰기 / 🟦 3x3 순서 기억 / 📸 사진(저장 안 함)
 --   pg_cron 이 1분마다 wake_check() 를 실행해, 알람 마감이 지났는데 인증이 없으면 나에게 알림을 만든다.
@@ -2163,6 +2163,11 @@ create table if not exists public.wake_alarms (
   level       text not null default 'normal' check (level in ('easy', 'normal', 'hard')),
   math_count  smallint not null default 3 check (math_count in (3, 5, 10)),
   enabled     boolean not null default true,
+  -- (024) 소리: 'system' 휴대폰 기본 알람 / 'app:이름' 우리끼리 전용 / 'uri:주소' 휴대폰에서 고른 소리
+  sound       text not null default 'system'
+              check (char_length(sound) <= 500
+                     and (sound = 'system' or sound in ('app:siren', 'app:beep', 'app:bell', 'app:rising', 'app:morning') or sound like 'uri:%')),
+  sound_name  text not null default '' check (char_length(sound_name) <= 100),   -- 고른 소리 이름 (표시용)
   created_at  timestamptz not null default now(),   -- 이날부터 기록(못 한 날)을 센다
   updated_at  timestamptz not null default now()
 );

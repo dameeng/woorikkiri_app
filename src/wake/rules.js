@@ -5,7 +5,22 @@ import { addDays, kstDate } from '../lib/date';
 
 export const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 export const MAX_ALARMS = 10;
-export const DEFAULT_WAKE = { label: '', wakeTime: '07:00', days: [1, 2, 3, 4, 5], windowMin: 10, method: 'math', level: 'normal', mathCount: 3, enabled: true };
+export const DEFAULT_WAKE = { label: '', wakeTime: '07:00', days: [1, 2, 3, 4, 5], windowMin: 10, method: 'math', level: 'normal', mathCount: 3, enabled: true, sound: 'system', soundName: '' };
+
+/** 알람 소리: 'system' 휴대폰 기본 / 'app:이름' 우리끼리 전용(public/sounds, android res/raw) / 'uri:…' 휴대폰에서 고른 소리 */
+export const APP_SOUNDS = [
+  { id: 'app:siren', label: '🚨 사이렌' },
+  { id: 'app:beep', label: '⏰ 삐삐삐' },
+  { id: 'app:bell', label: '🔔 종소리' },
+  { id: 'app:rising', label: '📈 점점 높아짐' },
+  { id: 'app:morning', label: '🐓 아침 멜로디' },
+];
+export function soundText(a) {
+  if (!a.sound || a.sound === 'system') return '📱 휴대폰 기본 알람';
+  const app = APP_SOUNDS.find((s) => s.id === a.sound);
+  if (app) return app.label;
+  return `🎵 ${a.soundName || '휴대폰 소리'}`;
+}
 
 /** 요일 설명: 매일 / 평일 / 주말 / 월 수 금 */
 export function daysText(days) {

@@ -13,10 +13,10 @@ import { addDays } from '../lib/date';
 import { pushSupport, currentSubscription, enablePush } from '../lib/push';
 import {
   isNativeApp, syncNativeAlarms, nativeAlarmStatus, touchNativeAlarm, holdNativeAlarm, stopNativeAlarm,
-  requestNativeNotifications, openNativeSettings, onNativeAlarm,
+  requestNativeNotifications, openNativeSettings, onNativeAlarm, pickNativeSound, previewSound, stopSoundPreview,
 } from '../lib/nativeAlarm';
 import {
-  DOW, DEFAULT_WAKE, EARLY_MIN, MAX_ALARMS, METHODS, LEVELS, MATH_COUNTS, MEMORY_LEN, methodText, daysText,
+  DOW, DEFAULT_WAKE, EARLY_MIN, MAX_ALARMS, METHODS, LEVELS, MATH_COUNTS, MEMORY_LEN, APP_SOUNDS, methodText, daysText, soundText,
   kstNow, wakeStatus, lateMinutes, wakeStreak, monthStats, dayResult, alarmLog, currentAlarm, nextAlarm, toMin, toHHMM,
   mathQuestion, typingSentence, memorySequence,
 } from './rules';
@@ -192,7 +192,7 @@ function AlarmRow({ a, log, now, onOpen, onToggle }) {
       <button className="wake-alarm-main" onClick={onOpen} aria-label={`${a.wakeTime} 알람 수정`}>
         <span className="wake-alarm-time">{a.wakeTime}</span>
         <span className="wake-alarm-desc">
-          {a.label && <b>{a.label} · </b>}{daysText(a.days)} · {methodText(a)}
+          {a.label && <b>{a.label} · </b>}{daysText(a.days)} · {methodText(a)}{a.sound && a.sound !== 'system' && <> · {soundText(a)}</>}
           {a.enabled && today && <><br /><span className={st === 'done' && !log.lateMin ? 'ok' : st === 'late' ? 'bad' : ''}>{today}</span></>}
         </span>
       </button>
@@ -473,7 +473,50 @@ function WakeRecord({ alarms, logs, today }) {
   );
 }
 
-/** 알람 추가·수정: 시간·요일·인증 시간·방법·난이도·이름 */
+/** 알람 소리: 휴대폰 기본 · 우리끼리 전용 5개 · (앱에서) 휴대폰 소리 고르기 + 미리 듣기 */
+function SoundPicker({ f, set, setF }) {
+  const native = isNativeApp();
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => () => stopSoundPreview(), []);
+  const choose = (sound) => { setF((p) => ({ ...p, sound, soundName: '' })); play(sound); };
+  const play = (sound) => {
+    const ok = previewSound(sound);
+    setPlaying(ok);
+    if (ok) setTimeout(() => setPlaying(false), 4000);
+  };
+  const stop = () => { stopSoundPreview(); setPlaying(false); };
+  const pickPhone = async () => {
+    stop();
+    const r = await pickNativeSound(f.sound);
+    if (r) setF((p) => ({ ...p, sound: r.sound, soundName: r.name || '' }));
+  };
+  const isPhone = f.sound?.startsWith('uri:');
+  const canPreview = native || f.sound?.startsWith('app:');
+  return (
+    <div className="wake-field">소리
+      <div className="wake-chips">
+        <button type="button" className={`chip ${f.sound === 'system' ? 'on' : ''}`} onClick={() => choose('system')}>📱 휴대폰 기본</button>
+        {APP_SOUNDS.map((s) => (
+          <button key={s.id} type="button" className={`chip ${f.sound === s.id ? 'on' : ''}`} onClick={() => choose(s.id)}>{s.label}</button>
+        ))}
+        {native && (
+          <button type="button" className={`chip ${isPhone ? 'on' : ''}`} onClick={pickPhone}>
+            🎵 {isPhone ? (f.soundName || '휴대폰 소리') : '휴대폰 소리 고르기…'}
+          </button>
+        )}
+        {!native && isPhone && <span className="chip on">🎵 {f.soundName || '휴대폰 소리'}</span>}
+      </div>
+      <span className="muted small wake-sound-row">
+        {canPreview
+          ? <button type="button" className="link small" onClick={playing ? stop : () => play(f.sound)}>{playing ? '■ 멈추기' : '▶ 미리 듣기'}</button>
+          : <span>휴대폰 기본 알람 소리로 울려요</span>}
+        {!native && <span> · 휴대폰 소리 고르기는 안드로이드 앱에서 돼요</span>}
+      </span>
+    </div>
+  );
+}
+
+/** 알람 추가·수정: 시간·요일·인증 시간·방법·난이도·소리·이름 */
 function AlarmEditor({ first, initial, onSaved, onDeleted }) {
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -543,6 +586,7 @@ function AlarmEditor({ first, initial, onSaved, onDeleted }) {
           </div>
         </div>
       )}
+      <SoundPicker f={f} set={set} setF={setF} />
       <label>이름 <span className="muted small">(선택, 20자까지)</span>
         <input value={f.label} maxLength={20} placeholder="예: 운동 가는 날" onChange={(e) => set('label', e.target.value)} />
       </label>

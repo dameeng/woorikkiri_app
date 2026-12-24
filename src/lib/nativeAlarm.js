@@ -17,7 +17,7 @@ export async function syncNativeAlarms(alarms, logs) {
   if (!isNativeApp()) return null;
   const today = kstNow().day;
   const list = alarms.filter((a) => a.enabled).map((a) => ({
-    id: a.id, time: a.wakeTime, days: a.days, label: a.label || '', windowMin: a.windowMin,
+    id: a.id, time: a.wakeTime, days: a.days, label: a.label || '', windowMin: a.windowMin, sound: a.sound || 'system',
     skipDay: logs.some((l) => l.alarmId === a.id && l.day === today) ? today : null,
   }));
   try { return await WakeAlarm.setAlarms({ alarms: list }); } catch { return null; }
@@ -48,6 +48,33 @@ export function holdNativeAlarm(on) {
 export function stopNativeAlarm() {
   if (!isNativeApp()) return;
   WakeAlarm.stop().catch(() => {});
+}
+
+/** 휴대폰 알람 소리 고르기 창 → { sound, name } | null(취소) */
+export async function pickNativeSound(current) {
+  if (!isNativeApp()) return null;
+  try {
+    const r = await WakeAlarm.pickSound({ current });
+    return r.cancelled ? null : r;
+  } catch { return null; }
+}
+
+/** 소리 미리 듣기. 앱에서는 알람 음량으로(휴대폰 소리도 됨), 웹에서는 전용 소리만 */
+let webAudio = null;
+export function previewSound(sound) {
+  stopSoundPreview();
+  if (isNativeApp()) { WakeAlarm.preview({ sound }).catch(() => {}); return true; }
+  if (!sound?.startsWith('app:')) return false;
+  webAudio = new Audio(`${import.meta.env.BASE_URL}sounds/alarm_${sound.slice(4)}.wav`);
+  webAudio.loop = true;
+  webAudio.play().catch(() => {});
+  const mine = webAudio;
+  setTimeout(() => { if (webAudio === mine) stopSoundPreview(); }, 4000);
+  return true;
+}
+export function stopSoundPreview() {
+  if (webAudio) { webAudio.pause(); webAudio = null; }
+  if (isNativeApp()) WakeAlarm.stopPreview().catch(() => {});
 }
 
 export const requestNativeNotifications = () => (isNativeApp() ? WakeAlarm.requestNotifications().catch(() => null) : null);

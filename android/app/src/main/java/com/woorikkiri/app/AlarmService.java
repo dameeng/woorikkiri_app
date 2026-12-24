@@ -12,6 +12,7 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
+// 소리 고르기·미리 듣기는 WakeAlarmPlugin 에서 makePlayer / soundUri 를 같이 쓴다
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -93,6 +94,7 @@ public class AlarmService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String alarm = intent != null ? intent.getStringExtra("alarm") : null;
         if (alarm == null) { stopAll(); return START_NOT_STICKY; }
+        if (player != null) { player.release(); player = null; } // 다른 알람이 이어서 울리면 그 알람 소리로
         current = alarm;
         JSONObject a;
         try { a = new JSONObject(alarm); } catch (Exception e) { a = new JSONObject(); }
@@ -126,19 +128,10 @@ public class AlarmService extends Service {
         if (savedVolume < 0) savedVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM);
         audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
         if (player == null) {
-            try {
-                Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-                if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-                player = new MediaPlayer();
-                player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
-                player.setDataSource(this, uri);
-                player.setLooping(true);
-                player.prepare();
-            } catch (Exception e) {
-                player = null;
-            }
+            String sound = "system";
+            try { sound = new JSONObject(current).optString("sound", "system"); } catch (Exception ignored) {}
+            player = makePlayer(this, sound, true);
+            if (player == null) player = makePlayer(this, "system", true); // 고른 소리를 못 열면 기본 알람 소리
         }
         if (player != null && !player.isPlaying()) player.start();
         if (vibrator != null && vibrator.hasVibrator()) {
@@ -150,6 +143,34 @@ public class AlarmService extends Service {
                 vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0),
                     new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
             }
+        }
+    }
+
+    /** 소리 주소: 'system' 휴대폰 기본 알람 / 'app:이름' res/raw/alarm_이름 / 'uri:주소' 휴대폰에서 고른 소리 */
+    static Uri soundUri(Context ctx, String sound) {
+        if (sound != null && sound.startsWith("app:")) {
+            String name = "alarm_" + sound.substring(4);
+            int id = ctx.getResources().getIdentifier(name, "raw", ctx.getPackageName());
+            if (id != 0) return Uri.parse("android.resource://" + ctx.getPackageName() + "/" + id);
+        }
+        if (sound != null && sound.startsWith("uri:")) return Uri.parse(sound.substring(4));
+        Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        return uri != null ? uri : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+    }
+
+    /** 알람 음량(USAGE_ALARM)으로 소리를 준비한다. 못 열면 null */
+    static MediaPlayer makePlayer(Context ctx, String sound, boolean loop) {
+        try {
+            MediaPlayer p = new MediaPlayer();
+            p.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            p.setDataSource(ctx, soundUri(ctx, sound));
+            p.setLooping(loop);
+            p.prepare();
+            return p;
+        } catch (Exception e) {
+            return null;
         }
     }
 

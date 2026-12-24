@@ -42,7 +42,7 @@ const toTripPlace = (p) => ({
 });
 const wakeAlarmRow = (r) => ({
   id: r.id, label: r.label, wakeTime: r.wake_time.slice(0, 5), days: r.days, windowMin: r.window_min, method: r.method,
-  enabled: r.enabled, level: r.level, mathCount: r.math_count,
+  enabled: r.enabled, level: r.level, mathCount: r.math_count, sound: r.sound, soundName: r.sound_name,
   since: kstDate(new Date(r.created_at)),
 });
 const wakeLogRow = (r) => ({ alarmId: r.alarm_id, day: r.day, goal: r.goal.slice(0, 5), wokeAt: r.woke_at, lateMin: r.late_min, method: r.method });
@@ -630,6 +630,7 @@ export const api = {
     const row = {
       label: (a.label || '').trim(), wake_time: a.wakeTime, days: a.days, window_min: a.windowMin, method: a.method,
       level: a.level, math_count: a.mathCount, enabled: a.enabled,
+      sound: a.sound || 'system', sound_name: (a.soundName || '').slice(0, 100),
     };
     if (a.id) check(await supabase.from('wake_alarms').update(row).eq('id', a.id));
     else check(await supabase.from('wake_alarms').insert(row));

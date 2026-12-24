@@ -1,7 +1,15 @@
 package com.woorikkiri.app;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.AlarmManager;
+import android.media.MediaPlayer;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.os.Handler;
+import android.os.Looper;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.annotation.ActivityCallback;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
@@ -28,6 +36,8 @@ import org.json.JSONArray;
  *  status()               울리는 중인지 + 권한 상태
  *  requestNotifications() 알림 권한 요청 (안드로이드 13+)
  *  openSettings({ which }) 'fullscreen' | 'exact' | 'app' 설정 화면 열기
+ *  pickSound({ current }) 휴대폰 알람 소리 고르기 창 → { sound, name }
+ *  preview({ sound }) / stopPreview()  소리 미리 듣기
  *  이벤트: 'ringing' { alarm }, 'stopped'
  */
 @CapacitorPlugin(
@@ -101,6 +111,78 @@ public class WakeAlarmPlugin extends Plugin {
     @PermissionCallback
     private void notificationsCallback(PluginCall call) {
         call.resolve(statusObject());
+    }
+
+    // ----- 소리 고르기·미리 듣기 -----
+    private MediaPlayer preview;
+
+    /** 휴대폰 알람 소리 고르기 창 → { sound: 'uri:…' | 'system', name } (취소하면 { cancelled: true }) */
+    @PluginMethod
+    public void pickSound(PluginCall call) {
+        stopPreviewPlayer();
+        Intent it = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "알람 소리")
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
+        String cur = call.getString("current", "");
+        if (cur != null && cur.startsWith("uri:")) {
+            it.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(cur.substring(4)));
+        }
+        startActivityForResult(call, it, "pickSoundResult");
+    }
+
+    @ActivityCallback
+    private void pickSoundResult(PluginCall call, ActivityResult result) {
+        JSObject o = new JSObject();
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null) {
+            o.put("cancelled", true);
+            call.resolve(o);
+            return;
+        }
+        Uri uri = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+        Uri def = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        if (uri == null || uri.equals(def) || Settings.System.DEFAULT_ALARM_ALERT_URI.equals(uri)) {
+            o.put("sound", "system");
+            o.put("name", "");
+        } else {
+            String name = "";
+            try {
+                Ringtone r = RingtoneManager.getRingtone(getContext(), uri);
+                if (r != null) name = r.getTitle(getContext());
+            } catch (Exception ignored) {}
+            if (name.length() > 100) name = name.substring(0, 100);
+            o.put("sound", "uri:" + uri);
+            o.put("name", name);
+        }
+        call.resolve(o);
+    }
+
+    /** 소리 미리 듣기 (지금 알람 음량으로 4초) */
+    @PluginMethod
+    public void preview(PluginCall call) {
+        stopPreviewPlayer();
+        if (AlarmService.isRinging()) { call.resolve(); return; }
+        preview = AlarmService.makePlayer(getContext(), call.getString("sound", "system"), true);
+        if (preview == null) { call.reject("소리를 열 수 없어요"); return; }
+        preview.start();
+        final MediaPlayer p = preview;
+        new Handler(Looper.getMainLooper()).postDelayed(() -> { if (preview == p) stopPreviewPlayer(); }, 4000);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopPreview(PluginCall call) {
+        stopPreviewPlayer();
+        call.resolve();
+    }
+
+    private void stopPreviewPlayer() {
+        if (preview == null) return;
+        try { preview.stop(); } catch (Exception ignored) {}
+        preview.release();
+        preview = null;
     }
 
     @PluginMethod

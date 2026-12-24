@@ -603,7 +603,7 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .wake-check { display: flex; flex-direction: column; gap: 8px; align-items: center; margin-top: 4px; }
 .wake-photo { width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; }
 .wake-math { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.wake-q { font-size: 30px; font-weight: 800; }
+.wake-q { font-size: 30px; font-weight: 800; text-align: center; }
 .wake-math input { font-size: 24px; text-align: center; }
 .wake-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; margin-bottom: 12px; }
 .wake-stats div { display: flex; flex-direction: column; gap: 2px; background: var(--bg); border-radius: 12px; padding: 10px 4px; }
@@ -620,10 +620,26 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .wake-settings label.wake-switch { flex-direction: row; align-items: center; gap: 8px; }
 .wake-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .wake-intro { background: var(--primary-soft); padding: 12px; border-radius: 12px; line-height: 1.5; }
-.wake-friend { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
-.wake-friend:first-of-type { border-top: none; }
-.wake-friend.late b { color: #d63031; }
+.wake-sentence { font-size: 19px; font-weight: 700; line-height: 1.5; color: var(--muted); word-break: keep-all; }
+.wake-sentence .ok { color: var(--primary); }
+.wake-sentence small { display: block; font-size: 13px; font-weight: 400; margin-top: 4px; }
+.wake-math textarea { font: inherit; font-size: 17px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); color: var(--text); resize: none; }
+.wake-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; max-width: 280px; margin: 0 auto; }
+.wake-cell { aspect-ratio: 1; border-radius: 14px; border: none; background: var(--bg); cursor: pointer; transition: background 0.12s, transform 0.08s; }
+.wake-cell:active { transform: scale(0.95); }
+.wake-grid.show .wake-cell { cursor: default; }
+.wake-try { display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 12px; border-radius: 12px; border: 1.5px dashed var(--line-strong); text-align: center; }
+.wake-settings .btn.small { align-self: flex-start; }
 .wake-tip { text-align: center; padding: 0 8px; }
+/* 인증 시간: 문제만 꽉 차게 */
+.wake-focus { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); gap: 14px; }
+.wake-focus-top { text-align: center; font-weight: 700; font-size: 15px; padding: 10px; border-radius: 12px; background: var(--primary-soft); color: var(--primary); }
+.wake-focus-top.late { background: var(--danger-soft); color: #d63031; }
+.wake-focus-body { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.wake-focus-body .wake-q { font-size: 44px; }
+.wake-focus-body .wake-sentence { font-size: 24px; text-align: center; }
+.wake-focus-body .wake-grid { max-width: 340px; gap: 10px; }
+.wake-focus-out { align-self: center; }
 .wake-push { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; border: 1.5px solid var(--line-strong); }
 .dock-dot { position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #ff4d6d; border: 2px solid var(--card); }
 .diary-today { font-size: 12px; font-weight: 700; color: #fff; background: var(--primary); border-radius: 99px; padding: 2px 8px; vertical-align: middle; }

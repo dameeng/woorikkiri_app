@@ -1,8 +1,9 @@
 // =====================================================================
 // ⏰ 기상 미션 (나만 쓰는 작은 앱, 박스 줄 두 번째 칸)
 //   - WakeAppIcon: 박스 겉에 기상 시간과 🔥연속 일수, 지금 인증해야 하면 빨간 점
-//   - WakeScreen: 오늘 인증(사진 또는 암산) · 기록 · 설정 · 깨워 줄 친구 · 내가 깨워 줄 친구
-// 인증 시각은 서버가 한국 시간으로 잰다 (supabase/migrations/021_기상_미션.sql)
+//   - WakeScreen: 오늘 인증 · 기록 · 설정
+//   - 인증 방법: 🧮 암산(난이도·문제 수) / ⌨️ 따라 쓰기(난이도) / 🟦 3x3 순서 기억(난이도) / 📸 사진
+// 인증 시각은 서버가 한국 시간으로 잰다 (supabase/migrations/021, 022)
 // 사진은 일어났는지 확인하는 데만 쓰고 어디에도 저장하지 않는다.
 // =====================================================================
 import { useEffect, useRef, useState } from 'react';
@@ -10,11 +11,11 @@ import { api } from '../api';
 import { addDays } from '../lib/date';
 import { pushSupport, currentSubscription, enablePush } from '../lib/push';
 import {
-  DOW, DEFAULT_WAKE, EARLY_MIN, kstNow, wakeStatus, lateMinutes, wakeStreak, monthStats, isWakeDay,
-  toMin, toHHMM, mathQuestion,
+  DOW, DEFAULT_WAKE, EARLY_MIN, METHODS, LEVELS, MATH_COUNTS, MEMORY_LEN, methodText,
+  kstNow, wakeStatus, lateMinutes, wakeStreak, monthStats, isWakeDay, toMin, toHHMM,
+  mathQuestion, typingSentence, memorySequence,
 } from './rules';
 
-const MATH_COUNT = 3;
 const hhmm = (iso) => toHHMM(kstNow(new Date(iso)).min);
 
 /** 1초(또는 주어진 간격)마다 바뀌는 한국 시간 */
@@ -33,18 +34,16 @@ function useKstNow(ms = 1000) {
 export function WakeAppIcon() {
   const now = useKstNow(30000);
   const [mine, setMine] = useState(null);
-  const [friendLate, setFriendLate] = useState(false);
   useEffect(() => {
     api.wakeMine().then(setMine).catch(() => {});
-    api.wakeFriends().then((fs) => setFriendLate(fs.some((f) => wakeStatus(f.settings, f.today, now) === 'late'))).catch(() => {});
-  }, [now.day, Math.floor(now.min / 5)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [now.day]);
 
   const s = mine?.settings;
   const st = s ? wakeStatus(s, mine.logs.find((l) => l.day === now.day), now) : 'off';
   const streak = s ? wakeStreak(s, mine.logs, now.day) : 0;
-  const dot = st === 'open' || st === 'late' || friendLate;
+  const dot = st === 'open' || st === 'late';
   return (
-    <span className="dock-date" aria-label={`기상 미션${s ? ` ${s.wakeTime}` : ''}${dot ? ', 지금 확인할 것 있음' : ''}`}>
+    <span className="dock-date" aria-label={`기상 미션${s ? ` ${s.wakeTime}` : ''}${dot ? ', 지금 인증할 시간' : ''}`}>
       {s && s.enabled ? (
         <>
           <b className="dock-time">{s.wakeTime}</b>
@@ -56,7 +55,7 @@ export function WakeAppIcon() {
   );
 }
 
-/** 이 기기 알림이 꺼져 있으면 켜기 버튼 (기상 알림은 푸시로 온다) */
+/** 이 기기 알림이 꺼져 있으면 켜기 버튼 ("인증 시간 지났어요" 알림은 푸시로 온다) */
 function PushHint({ user }) {
   const [state, setState] = useState(null); // null: 확인 중, 'on', 'off', 'no'
   const [error, setError] = useState('');
@@ -64,17 +63,16 @@ function PushHint({ user }) {
     const sup = pushSupport();
     if (sup === 'mock') { setState('on'); return; }
     if (sup !== 'ok') { setState('no'); return; }
-    currentSubscription().then((s) => setState(s ? 'on' : 'off')).catch(() => setState('off'));
+    currentSubscription().then((x) => setState(x ? 'on' : 'off')).catch(() => setState('off'));
   }, []);
-  if (state === 'on' || state === null) return null;
-  if (state === 'no') return <p className="error">이 기기에서는 알림을 받을 수 없어요. 친구가 깨워도 알림이 안 와요. (아이폰은 홈 화면에 추가한 앱에서 켤 수 있어요)</p>;
+  if (state === 'on' || state === null || state === 'no') return null;
   const on = async () => {
     setError('');
     try { await enablePush(user.id); setState('on'); } catch (e) { setError(e.message); }
   };
   return (
     <section className="card wake-push">
-      <p><b>🔔 이 기기 알림이 꺼져 있어요</b><br /><span className="muted small">켜야 "인증 시간 지났어요"와 친구의 👊 깨우기를 받을 수 있어요.</span></p>
+      <p><b>🔔 이 기기 알림이 꺼져 있어요</b><br /><span className="muted small">켜 두면 인증 마감이 지났을 때 알림이 와요.</span></p>
       <button className="btn primary small" onClick={on}>알림 켜기</button>
       {error && <div className="error">{error}</div>}
     </section>
@@ -84,23 +82,22 @@ function PushHint({ user }) {
 export function WakeScreen({ user, onBack }) {
   const now = useKstNow();
   const [mine, setMine] = useState(null);
-  const [friends, setFriends] = useState([]);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
 
   const load = () => {
     api.wakeMine().then((m) => { setMine(m); if (!m.settings) setEditing(true); }).catch((e) => setError(e.message));
-    api.wakeFriends().then(setFriends).catch(() => {});
   };
   useEffect(load, []);
-  useEffect(() => { // 친구 상태는 30초마다 새로
-    const t = setInterval(() => api.wakeFriends().then(setFriends).catch(() => {}), 30000);
-    return () => clearInterval(t);
-  }, []);
 
   const s = mine?.settings;
   const todayLog = mine?.logs.find((l) => l.day === now.day);
   const st = wakeStatus(s, todayLog, now);
+
+  // 인증할 시간이면 문제만 꽉 차게 (시계·기록·설정은 다 푼 뒤에)
+  if (s && !editing && (st === 'open' || st === 'late')) {
+    return <MissionOnly s={s} st={st} now={now} onDone={load} onBack={onBack} />;
+  }
 
   return (
     <div className="page wake">
@@ -113,31 +110,17 @@ export function WakeScreen({ user, onBack }) {
       {!mine && !error && <div className="center-screen muted">불러오는 중…</div>}
 
       {mine && editing && (
-        <WakeSettings
-          first={!s}
-          initial={s || DEFAULT_WAKE}
-          buddies={mine.buddies}
-          onSaved={() => { setEditing(false); load(); }}
-          onBuddies={load}
-        />
+        <WakeSettings first={!s} initial={{ ...DEFAULT_WAKE, ...s }} onSaved={() => { setEditing(false); load(); }} />
       )}
 
-      {mine && (s || friends.length > 0) && <PushHint user={user} />}
+      {mine && s && <PushHint user={user} />}
 
       {mine && s && !editing && (
         <>
-          <TodayCard s={s} st={st} now={now} log={todayLog} onDone={load} />
+          <TodayCard s={s} st={st} now={now} log={todayLog} />
           <WakeRecord s={s} logs={mine.logs} today={now.day} />
-          <section className="card">
-            <h3>나를 깨워 줄 친구</h3>
-            {mine.buddies.length
-              ? <p>{mine.buddies.map((b) => b.nickname).join(', ')} <span className="muted small">· 마감까지 인증이 없으면 알림이 가요</span></p>
-              : <p className="muted">아직 없어요. ⚙️ 설정에서 골라 두면, 못 일어났을 때 친구가 깨워 줘요.</p>}
-          </section>
         </>
       )}
-
-      {friends.length > 0 && <FriendsCard friends={friends} now={now} onChange={() => api.wakeFriends().then(setFriends)} />}
 
       {mine && (
         <p className="muted small wake-tip">
@@ -148,8 +131,26 @@ export function WakeScreen({ user, onBack }) {
   );
 }
 
-/** 오늘 카드: 상태에 따라 안내 / 인증 / 완료 */
-function TodayCard({ s, st, now, log, onDone }) {
+/** 인증 시간: 문제 화면만. 위에는 남은 시간 한 줄, 아래에는 작은 나가기 */
+function MissionOnly({ s, st, now, onDone, onBack }) {
+  const left = (toMin(s.wakeTime) + s.windowMin) * 60 - (now.min * 60 + now.sec);
+  return (
+    <div className="wake-focus">
+      <div className={`wake-focus-top ${st}`}>
+        {st === 'open'
+          ? <>⏳ {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} 안에 풀면 성공</>
+          : <>⚠️ {lateMinutes(s, now)}분 늦었어요 · 지금이라도 풀어요</>}
+      </div>
+      <div className="wake-focus-body">
+        <CheckIn s={s} onDone={onDone} />
+      </div>
+      <button className="link small wake-focus-out" onClick={onBack}>나가기</button>
+    </div>
+  );
+}
+
+/** 오늘 카드: 상태에 따라 안내 / 완료 (인증할 시간에는 MissionOnly 가 대신 나온다) */
+function TodayCard({ s, st, now, log }) {
   const goal = toMin(s.wakeTime);
   const deadline = toHHMM(goal + s.windowMin);
   if (st === 'done') {
@@ -169,92 +170,184 @@ function TodayCard({ s, st, now, log, onDone }) {
       <section className="card wake-today">
         <div className="wake-big">{s.wakeTime}</div>
         <p>오늘 목표 {s.wakeTime} · {deadline}까지 인증하면 성공</p>
-        <p className="muted small">{toHHMM(goal - EARLY_MIN)}부터 인증할 수 있어요</p>
+        <p className="muted small">{toHHMM(goal - EARLY_MIN)}부터 인증할 수 있어요 · {methodText(s)}</p>
       </section>
     );
   }
-  const left = (goal + s.windowMin) * 60 - (now.min * 60 + now.sec);
-  return (
-    <section className={`card wake-today ${st}`}>
-      <div className="wake-big">{toHHMM(now.min)}<small>:{String(now.sec).padStart(2, '0')}</small></div>
-      <p>
-        {st === 'open'
-          ? <>⏳ {Math.floor(left / 60)}분 {left % 60}초 안에 인증하면 성공</>
-          : <>⚠️ 마감({deadline})이 {lateMinutes(s, now)}분 지났어요. 지금이라도 인증하세요</>}
-      </p>
-      <CheckIn method={s.method} onDone={onDone} />
-    </section>
-  );
+  return null;
 }
 
-/** 인증: 📸 사진(앱에서 바로 찍기, 저장 안 함) 또는 🧮 암산 3문제 */
-function CheckIn({ method: initial, onDone }) {
-  const [method, setMethod] = useState(initial);
-  const [photo, setPhoto] = useState(null);
-  const [q, setQ] = useState(mathQuestion);
-  const [solved, setSolved] = useState(0);
-  const [answer, setAnswer] = useState('');
+/** 인증: 설정한 방법으로. 다 풀면 서버에 기록 */
+function CheckIn({ s, onDone }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const fileRef = useRef(null);
-
-  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo); }, [photo]);
-
-  const submit = async (m) => {
+  const submit = async () => {
     setBusy(true); setError('');
     try {
-      await api.wakeCheckin(m);
+      await api.wakeCheckin(s.method);
       onDone();
     } catch (e) {
       setError(e.message);
       setBusy(false);
     }
   };
+  const props = { level: s.level, busy, onSolved: submit };
+  return (
+    <div className="wake-check">
+      {s.method === 'math' && <MathMission {...props} count={s.mathCount} />}
+      {s.method === 'typing' && <TypingMission {...props} />}
+      {s.method === 'memory' && <MemoryMission {...props} />}
+      {s.method === 'photo' && <PhotoMission {...props} />}
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
 
+/** 🧮 암산: 난이도별 문제를 count 개. 틀리면 새 문제 (맞힌 개수는 그대로) */
+function MathMission({ level, count, busy, onSolved }) {
+  const [q, setQ] = useState(() => mathQuestion(level));
+  const [solved, setSolved] = useState(0);
+  const [answer, setAnswer] = useState('');
+  const [error, setError] = useState('');
   const check = (e) => {
     e.preventDefault();
     if (answer.trim() === '') { setError('답을 적어 주세요'); return; }
     if (Number(answer) !== q.answer) {
       setError(`틀렸어요 (${q.text} = ${q.answer}). 새 문제로 다시!`);
-      setQ(mathQuestion()); setAnswer('');
+      setQ(mathQuestion(level)); setAnswer('');
       return;
     }
     setError(''); setAnswer('');
-    if (solved + 1 >= MATH_COUNT) { setSolved(MATH_COUNT); submit('math'); return; }
-    setSolved(solved + 1); setQ(mathQuestion());
+    if (solved + 1 >= count) { setSolved(count); onSolved(); return; }
+    setSolved(solved + 1); setQ(mathQuestion(level));
+  };
+  return (
+    <form onSubmit={check} className="wake-math">
+      <div className="wake-q">{q.text} = ?</div>
+      <input inputMode="numeric" pattern="-?[0-9]*" value={answer} autoFocus onChange={(e) => { setAnswer(e.target.value); setError(''); }} placeholder="답" />
+      <button className="btn primary big full" disabled={busy}>{busy ? '인증 중…' : `확인 (${Math.min(solved + 1, count)}/${count})`}</button>
+      {error && <div className="error">{error}</div>}
+    </form>
+  );
+}
+
+/** ⌨️ 따라 쓰기: 명언을 똑같이 입력. 붙여넣기 막음, 틀리면 틀린 곳부터 알려 줌 (띄어쓰기 여러 칸은 한 칸으로 봄) */
+function TypingMission({ level, busy, onSolved }) {
+  const [quote, setQuote] = useState(() => typingSentence(level));
+  const target = quote.text;
+  const [raw, setRaw] = useState('');
+  const text = raw.replace(/\s+/g, ' ');
+  const [error, setError] = useState('');
+  const block = (e) => { e.preventDefault(); setError('붙여넣기는 안 돼요. 직접 쳐 주세요'); };
+  // 맞게 친 앞부분 길이
+  let ok = 0;
+  while (ok < text.length && ok < target.length && text[ok] === target[ok]) ok++;
+  const check = (e) => {
+    e.preventDefault();
+    if (text.trim() === target) { onSolved(); return; }
+    setError(ok < target.length ? `${ok + 1}번째 글자부터 달라요. 다시 확인해 주세요` : '문장이 더 길어요. 똑같이 맞춰 주세요');
+  };
+  return (
+    <form onSubmit={check} className="wake-math">
+      <div className="wake-sentence" aria-label={target}>
+        <span className="ok">{target.slice(0, ok)}</span>{target.slice(ok)}
+        <small>— {quote.by}</small>
+      </div>
+      <textarea
+        value={raw} rows={2} autoFocus autoComplete="off" autoCorrect="off" spellCheck={false}
+        onPaste={block} onDrop={block}
+        onChange={(e) => { setRaw(e.target.value); setError(''); }}
+        placeholder="위 문장을 똑같이 쳐 주세요"
+      />
+      <button className="btn primary big full" disabled={busy}>{busy ? '인증 중…' : '확인'}</button>
+      <button type="button" className="link small" onClick={() => { setQuote(typingSentence(level, target)); setRaw(''); setError(''); }}>다른 명언</button>
+      {error && <div className="error">{error}</div>}
+    </form>
+  );
+}
+
+/** 🟦 순서 기억: 3x3 칸에 색이 순서대로 켜지면, 같은 순서로 칸을 누른다. 틀리면 새 순서 */
+function MemoryMission({ level, busy, onSolved }) {
+  const [seq, setSeq] = useState(() => memorySequence(level));
+  const [phase, setPhase] = useState('ready'); // ready → show → input → (wrong → ready)
+  const [lit, setLit] = useState(null); // 지금 켜진 { cell, color }
+  const [pos, setPos] = useState(0);
+  const [msg, setMsg] = useState('');
+  const timers = useRef([]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+
+  const play = (order) => {
+    setPhase('show'); setPos(0); setMsg('');
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+    const ON = 650, OFF = 250;
+    order.forEach((step, i) => {
+      timers.current.push(setTimeout(() => setLit(step), 500 + i * (ON + OFF)));
+      timers.current.push(setTimeout(() => setLit(null), 500 + i * (ON + OFF) + ON));
+    });
+    timers.current.push(setTimeout(() => setPhase('input'), 500 + order.length * (ON + OFF)));
+  };
+
+  const tap = (cell) => {
+    if (phase !== 'input' || busy) return;
+    if (seq[pos].cell !== cell) {
+      setLit({ cell, color: '#868e96', wrong: true });
+      setPhase('wrong');
+      setMsg(`틀렸어요 (${pos + 1}번째). 새 순서로 다시!`);
+      timers.current.push(setTimeout(() => { setLit(null); setSeq(memorySequence(level)); setPhase('ready'); }, 900));
+      return;
+    }
+    setLit(seq[pos]);
+    timers.current.push(setTimeout(() => setLit(null), 200));
+    if (pos + 1 >= seq.length) { setPhase('done'); setMsg('성공!'); onSolved(); return; }
+    setPos(pos + 1);
   };
 
   return (
-    <div className="wake-check">
-      {method === 'photo' ? (
-        <>
-          <input
-            ref={fileRef} type="file" accept="image/*" capture="environment" hidden
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) setPhoto(URL.createObjectURL(f)); e.target.value = ''; }}
+    <div className="wake-math">
+      <p className="small">
+        {phase === 'ready' && `${seq.length}칸이 순서대로 켜져요. 잘 보고 같은 순서로 누르세요`}
+        {phase === 'show' && '👀 잘 보세요…'}
+        {phase === 'input' && `이제 눌러요 (${pos}/${seq.length})`}
+        {(phase === 'wrong' || phase === 'done') && msg}
+      </p>
+      <div className={`wake-grid ${phase}`}>
+        {Array.from({ length: 9 }, (_, i) => (
+          <button
+            key={i} type="button" className="wake-cell" aria-label={`${i + 1}번 칸`}
+            style={lit?.cell === i ? { background: lit.color } : undefined}
+            onClick={() => tap(i)}
           />
-          {photo ? (
-            <>
-              <img className="wake-photo" src={photo} alt="찍은 사진" />
-              <button className="btn primary big full" disabled={busy} onClick={() => submit('photo')}>{busy ? '인증 중…' : '☀️ 일어났어요! 인증하기'}</button>
-              <button className="link small" onClick={() => fileRef.current?.click()}>다시 찍기</button>
-            </>
-          ) : (
-            <button className="btn primary big full" onClick={() => fileRef.current?.click()}>📸 세면대·창밖 사진 찍기</button>
-          )}
-          <p className="muted small">침대에서 일어나 걸어가서 찍어요. 사진은 저장되지 않아요.</p>
+        ))}
+      </div>
+      {phase === 'ready' && <button className="btn primary big full" onClick={() => play(seq)}>▶ 시작</button>}
+      {busy && <p className="muted small">인증 중…</p>}
+    </div>
+  );
+}
+
+/** 📸 사진: 앱에서 바로 찍기 (저장 안 함) */
+function PhotoMission({ busy, onSolved }) {
+  const [photo, setPhoto] = useState(null);
+  const fileRef = useRef(null);
+  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo); }, [photo]);
+  return (
+    <>
+      <input
+        ref={fileRef} type="file" accept="image/*" capture="environment" hidden
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) setPhoto(URL.createObjectURL(f)); e.target.value = ''; }}
+      />
+      {photo ? (
+        <>
+          <img className="wake-photo" src={photo} alt="찍은 사진" />
+          <button className="btn primary big full" disabled={busy} onClick={onSolved}>{busy ? '인증 중…' : '☀️ 일어났어요! 인증하기'}</button>
+          <button className="link small" onClick={() => fileRef.current?.click()}>다시 찍기</button>
         </>
       ) : (
-        <form onSubmit={check} className="wake-math">
-          <div className="wake-q">{q.text} = ?</div>
-          <input inputMode="numeric" pattern="-?[0-9]*" value={answer} autoFocus onChange={(e) => { setAnswer(e.target.value); setError(''); }} placeholder="답" />
-          <button className="btn primary big full" disabled={busy}>{busy ? '인증 중…' : `확인 (${solved + 1}/${MATH_COUNT})`}</button>
-        </form>
+        <button className="btn primary big full" onClick={() => fileRef.current?.click()}>📸 세면대·창밖 사진 찍기</button>
       )}
-      {error && <div className="error">{error}</div>}
-      <button className="link small" onClick={() => { setMethod(method === 'photo' ? 'math' : 'photo'); setError(''); }}>
-        {method === 'photo' ? '🧮 암산으로 바꾸기' : '📸 사진으로 바꾸기'}
-      </button>
-    </div>
+      <p className="muted small">침대에서 일어나 걸어가서 찍어요. 사진은 저장되지 않아요.</p>
+    </>
   );
 }
 
@@ -294,15 +387,14 @@ function WakeRecord({ s, logs, today }) {
   );
 }
 
-/** 설정: 시간·요일·인증 시간·방법·켜기 + 깨워 줄 친구 */
-function WakeSettings({ first, initial, buddies, onSaved, onBuddies }) {
+/** 설정: 시간·요일·인증 시간·방법·난이도·켜기 */
+function WakeSettings({ first, initial, onSaved }) {
   const [f, setF] = useState(initial);
-  const [cands, setCands] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { api.wakeCandidates().then(setCands).catch(() => setCands([])); }, []);
-  const set = (k, v) => setF({ ...f, [k]: v });
-  const toggleDay = (d) => set('days', f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d].sort());
+  const [trying, setTrying] = useState(false);
+  const set = (k, v) => { setF((p) => ({ ...p, [k]: v })); setTrying(false); };
+  const toggleDay = (d) => { setF((p) => ({ ...p, days: p.days.includes(d) ? p.days.filter((x) => x !== d) : [...p.days, d].sort() })); setTrying(false); };
 
   const save = async () => {
     if (!f.days.length) { setError('요일을 하루 이상 골라 주세요'); return; }
@@ -310,113 +402,75 @@ function WakeSettings({ first, initial, buddies, onSaved, onBuddies }) {
     setBusy(true); setError('');
     try { await api.saveWakeSettings(f); onSaved(); } catch (e) { setError(e.message); setBusy(false); }
   };
-  const buddy = async (fn, id) => {
-    setError('');
-    try { await fn(id); onBuddies(); } catch (e) { setError(e.message); }
-  };
-  const picked = new Set(buddies.map((b) => b.id));
+  const levelHelp = {
+    math: { easy: '7 + 8 같은 한 자리', normal: '47 + 38, 23 × 6 같은 두 자리', hard: '486 + 357, 27 × 8 − 31 같은 세 자리·섞인 식' },
+    typing: { easy: '"시작이 반이다" 같은 짧은 명언·속담', normal: '한 줄 명언', hard: '두 줄 가까운 긴 명언' },
+    memory: { easy: `${MEMORY_LEN.easy}칸 순서`, normal: `${MEMORY_LEN.normal}칸 순서`, hard: `${MEMORY_LEN.hard}칸 순서` },
+  }[f.method];
 
   return (
-    <>
-      <section className="card wake-settings">
-        {first && <p className="wake-intro">아침에 일어나서 <b>사진이나 암산으로 인증</b>하는 미션이에요. 마감까지 인증이 없으면 나와 친구들에게 알림이 가고, 친구가 👊 깨우기를 눌러 줄 수 있어요.</p>}
-        <label>기상 시간
-          <input type="time" value={f.wakeTime} onChange={(e) => set('wakeTime', e.target.value)} />
-        </label>
-        <div className="wake-field">요일
+    <section className="card wake-settings">
+      {first && <p className="wake-intro">아침에 일어나서 <b>암산 · 따라 쓰기 · 순서 기억 · 사진</b> 중 하나로 인증하는 미션이에요. 마감까지 인증이 없으면 알림이 가요.</p>}
+      <label>기상 시간
+        <input type="time" value={f.wakeTime} onChange={(e) => set('wakeTime', e.target.value)} />
+      </label>
+      <div className="wake-field">요일
+        <div className="wake-chips">
+          {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+            <button key={d} type="button" className={`chip ${f.days.includes(d) ? 'on' : ''}`} onClick={() => toggleDay(d)}>{DOW[d]}</button>
+          ))}
+        </div>
+      </div>
+      <label>인증 시간 <span className="muted small">(목표 후 몇 분 안에)</span>
+        <select value={f.windowMin} onChange={(e) => set('windowMin', Number(e.target.value))}>
+          {[5, 10, 15, 20, 30].map((n) => <option key={n} value={n}>{n}분</option>)}
+        </select>
+      </label>
+      <div className="wake-field">인증 방법
+        <div className="wake-chips">
+          {METHODS.map((m) => (
+            <button key={m.id} type="button" className={`chip ${f.method === m.id ? 'on' : ''}`} onClick={() => set('method', m.id)}>{m.label}</button>
+          ))}
+        </div>
+      </div>
+      {levelHelp && (
+        <div className="wake-field">난이도
           <div className="wake-chips">
-            {[1, 2, 3, 4, 5, 6, 0].map((d) => (
-              <button key={d} type="button" className={`chip ${f.days.includes(d) ? 'on' : ''}`} onClick={() => toggleDay(d)}>{DOW[d]}</button>
+            {LEVELS.map(([id, label]) => (
+              <button key={id} type="button" className={`chip ${f.level === id ? 'on' : ''}`} onClick={() => set('level', id)}>{label}</button>
+            ))}
+          </div>
+          <span className="muted small">{levelHelp[f.level]}</span>
+        </div>
+      )}
+      {f.method === 'math' && (
+        <div className="wake-field">문제 수
+          <div className="wake-chips">
+            {MATH_COUNTS.map((n) => (
+              <button key={n} type="button" className={`chip ${f.mathCount === n ? 'on' : ''}`} onClick={() => set('mathCount', n)}>{n}문제</button>
             ))}
           </div>
         </div>
-        <label>인증 시간 <span className="muted small">(목표 후 몇 분 안에)</span>
-          <select value={f.windowMin} onChange={(e) => set('windowMin', Number(e.target.value))}>
-            {[5, 10, 15, 20, 30].map((n) => <option key={n} value={n}>{n}분</option>)}
-          </select>
-        </label>
-        <div className="wake-field">인증 방법
-          <div className="wake-chips">
-            <button type="button" className={`chip ${f.method === 'photo' ? 'on' : ''}`} onClick={() => set('method', 'photo')}>📸 사진</button>
-            <button type="button" className={`chip ${f.method === 'math' ? 'on' : ''}`} onClick={() => set('method', 'math')}>🧮 암산 3문제</button>
-          </div>
-        </div>
-        {!first && (
-          <label className="wake-switch">
-            <input type="checkbox" checked={f.enabled} onChange={(e) => set('enabled', e.target.checked)} /> 기상 미션 켜기
-          </label>
-        )}
-        <p className="muted small">{f.wakeTime} 목표 → {toHHMM(toMin(f.wakeTime) - EARLY_MIN)}부터 인증 가능, {toHHMM(toMin(f.wakeTime) + f.windowMin)}까지 하면 성공</p>
-        {error && <div className="error">{error}</div>}
-        <button className="btn primary full" disabled={busy} onClick={save}>{busy ? '저장 중…' : first ? '기상 미션 시작하기' : '저장'}</button>
-      </section>
-
-      {!first && (
-        <section className="card">
-          <h3>나를 깨워 줄 친구 <span className="muted small">{buddies.length}/10</span></h3>
-          <p className="muted small">미션 그룹·여행방을 같이 쓰는 친구 중에서 골라요. 고른 친구는 내 기상 시간과 기록을 볼 수 있어요.</p>
-          {cands === null ? <p className="muted">불러오는 중…</p> : cands.length === 0 ? (
-            <p className="muted">같은 방을 쓰는 친구가 아직 없어요.</p>
-          ) : (
-            <div className="wake-chips">
-              {cands.map((c) => (
-                <button key={c.id} type="button" className={`chip ${picked.has(c.id) ? 'on' : ''}`}
-                  onClick={() => buddy(picked.has(c.id) ? api.removeWakeBuddy : api.addWakeBuddy, c.id)}>
-                  {picked.has(c.id) ? '✓ ' : '+ '}{c.nickname}
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
       )}
-    </>
-  );
-}
-
-/** 내가 깨워 줄 친구들: 오늘 상태 + 👊 깨우기 */
-function FriendsCard({ friends, now, onChange }) {
-  const [msg, setMsg] = useState({});
-  const poke = async (f) => {
-    try {
-      await api.wakePoke(f.id);
-      setMsg({ ...msg, [f.id]: '👊 깨웠어요!' });
-    } catch (e) {
-      setMsg({ ...msg, [f.id]: e.message });
-    }
-    onChange();
-  };
-  const leave = async (f) => {
-    if (!confirm(`${f.nickname}님을 그만 깨울까요? 더 이상 알림이 오지 않아요.`)) return;
-    await api.leaveWakeBuddy(f.id);
-    onChange();
-  };
-
-  return (
-    <section className="card">
-      <h3>내가 깨워 줄 친구</h3>
-      {friends.map((f) => {
-        const st = wakeStatus(f.settings, f.today, now);
-        const text = {
-          done: `☀️ ${f.today && hhmm(f.today.wokeAt)} 기상${f.today?.lateMin ? ` (지각 ${f.today.lateMin}분)` : ''}`,
-          late: `😴 아직 안 일어났어요 (목표 ${f.settings?.wakeTime})`,
-          open: `⏳ 지금 인증할 시간 (목표 ${f.settings?.wakeTime})`,
-          early: `목표 ${f.settings?.wakeTime}`,
-          rest: '오늘은 쉬는 날',
-          off: '기상 미션 꺼 둠',
-        }[st];
-        return (
-          <div key={f.id} className={`wake-friend ${st}`}>
-            <div>
-              <b>{f.nickname}</b>
-              <div className="small">{text}</div>
-              {msg[f.id] && <div className="muted small">{msg[f.id]}</div>}
-            </div>
-            {st === 'late'
-              ? <button className="btn primary small" onClick={() => poke(f)}>👊 깨우기</button>
-              : <button className="link small" onClick={() => leave(f)}>그만 깨우기</button>}
+      {f.method !== 'photo' && (
+        trying ? (
+          <div className="wake-try">
+            <p className="muted small">연습이에요. 풀어도 기록되지 않아요.</p>
+            {f.method === 'math' && <MathMission key={f.level + f.mathCount} level={f.level} count={f.mathCount} busy={false} onSolved={() => setTrying(false)} />}
+            {f.method === 'typing' && <TypingMission key={f.level} level={f.level} busy={false} onSolved={() => setTrying(false)} />}
+            {f.method === 'memory' && <MemoryMission key={f.level} level={f.level} busy={false} onSolved={() => setTimeout(() => setTrying(false), 700)} />}
+            <button type="button" className="link small" onClick={() => setTrying(false)}>연습 닫기</button>
           </div>
-        );
-      })}
+        ) : <button type="button" className="btn small" onClick={() => setTrying(true)}>🎯 미리 풀어 보기</button>
+      )}
+      {!first && (
+        <label className="wake-switch">
+          <input type="checkbox" checked={f.enabled} onChange={(e) => set('enabled', e.target.checked)} /> 기상 미션 켜기
+        </label>
+      )}
+      <p className="muted small">{f.wakeTime} 목표 → {toHHMM(toMin(f.wakeTime) - EARLY_MIN)}부터 인증 가능, {toHHMM(toMin(f.wakeTime) + f.windowMin)}까지 하면 성공</p>
+      {error && <div className="error">{error}</div>}
+      <button className="btn primary full" disabled={busy} onClick={save}>{busy ? '저장 중…' : first ? '기상 미션 시작하기' : '저장'}</button>
     </section>
   );
 }

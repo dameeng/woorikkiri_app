@@ -10,18 +10,6 @@ import { placeholderPhoto } from '../lib/image';
 import { topicChangeStatus } from './rules';
 import { kstNow, wakeStatus, lateMinutes, toMin, toHHMM, EARLY_MIN } from '../wake/rules';
 
-/** 미션 그룹·여행방을 같이 쓰는 사람 id */
-function mockRoomMates(db, me) {
-  const groups = new Set(db.members.filter((m) => m.userId === me).map((m) => m.groupId));
-  const trips = new Set((db.tripMembers || []).filter((m) => m.userId === me).map((m) => m.tripId));
-  const ids = new Set([
-    ...db.members.filter((m) => groups.has(m.groupId)).map((m) => m.userId),
-    ...(db.tripMembers || []).filter((m) => trips.has(m.tripId)).map((m) => m.userId),
-  ]);
-  ids.delete(me);
-  return [...ids];
-}
-
 const KEY = 'woorikkiri-db-v1';
 const empty = () => ({
   users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], holidays: [],
@@ -727,14 +715,12 @@ export const api = {
       db.diary = (db.diary || []).filter((d) => !(d.userId === db.session && d.day === day));
     }),
 
-  // ----- ⏰ 기상 미션 (규칙은 wake/rules.js, 서버와 같은 계산) -----
+  // ----- ⏰ 기상 미션 (나만 봄, 규칙은 wake/rules.js, 서버와 같은 계산) -----
   wakeMine: () =>
     run((db) => {
       const me = db.session;
       return {
         settings: (db.wakeSettings || {})[me] || null,
-        buddies: (db.wakeBuddies || []).filter((b) => b.userId === me)
-          .map((b) => ({ id: b.buddyId, nickname: db.users.find((u) => u.id === b.buddyId)?.nickname || '알 수 없음' })),
         logs: (db.wakeLogs || []).filter((l) => l.userId === me).sort((a, b) => b.day.localeCompare(a.day)),
       };
     }, false),
@@ -743,27 +729,12 @@ export const api = {
     run((db) => {
       if (!s.days.length) throw new ApiError('요일을 하루 이상 골라 주세요');
       if (s.wakeTime >= '23:00') throw new ApiError('기상 시간은 23시 전으로 정해 주세요');
+      if (!['photo', 'math', 'typing', 'memory'].includes(s.method)) throw new ApiError('인증 방법이 올바르지 않아요');
+      if (!['easy', 'normal', 'hard'].includes(s.level) || ![3, 5, 10].includes(s.mathCount)) throw new ApiError('난이도가 올바르지 않아요');
       const since = db.wakeSettings?.[db.session]?.since || todayKST();
-      db.wakeSettings = { ...(db.wakeSettings || {}), [db.session]: { ...s, days: [...s.days].sort(), since } };
+      const { wakeTime, days, windowMin, method, level, mathCount, enabled } = s;
+      db.wakeSettings = { ...(db.wakeSettings || {}), [db.session]: { wakeTime, days: [...days].sort(), windowMin, method, level, mathCount, enabled, since } };
     }),
-
-  wakeCandidates: () => run((db) => mockRoomMates(db, db.session).map((id) => ({ id, nickname: db.users.find((u) => u.id === id)?.nickname })), false),
-
-  addWakeBuddy: (buddyId) =>
-    run((db) => {
-      const me = db.session;
-      if (!mockRoomMates(db, me).includes(buddyId)) throw new ApiError('미션 그룹이나 여행방을 같이 쓰는 친구만 고를 수 있어요');
-      db.wakeBuddies = db.wakeBuddies || [];
-      if (db.wakeBuddies.some((b) => b.userId === me && b.buddyId === buddyId)) return;
-      if (db.wakeBuddies.filter((b) => b.userId === me).length >= 10) throw new ApiError('깨워 줄 친구는 10명까지 고를 수 있어요');
-      db.wakeBuddies.push({ userId: me, buddyId });
-    }),
-
-  removeWakeBuddy: (buddyId) =>
-    run((db) => { db.wakeBuddies = (db.wakeBuddies || []).filter((b) => !(b.userId === db.session && b.buddyId === buddyId)); }),
-
-  leaveWakeBuddy: (ownerId) =>
-    run((db) => { db.wakeBuddies = (db.wakeBuddies || []).filter((b) => !(b.userId === ownerId && b.buddyId === db.session)); }),
 
   wakeCheckin: (method) =>
     run((db) => {
@@ -778,33 +749,6 @@ export const api = {
       const log = { userId: me, day: now.day, goal: s.wakeTime, wokeAt: new Date().toISOString(), lateMin: lateMinutes(s, now), method };
       db.wakeLogs = [...(db.wakeLogs || []), log];
       return log;
-    }),
-
-  wakeFriends: () =>
-    run((db) => {
-      const day = todayKST();
-      return (db.wakeBuddies || []).filter((b) => b.buddyId === db.session).map((b) => ({
-        id: b.userId,
-        nickname: db.users.find((u) => u.id === b.userId)?.nickname || '알 수 없음',
-        settings: (db.wakeSettings || {})[b.userId] || null,
-        today: (db.wakeLogs || []).find((l) => l.userId === b.userId && l.day === day) || null,
-      }));
-    }, false),
-
-  wakePoke: (ownerId) =>
-    run((db) => {
-      const me = db.session;
-      if (!(db.wakeBuddies || []).some((b) => b.userId === ownerId && b.buddyId === me)) throw new ApiError('이 친구를 깨울 수 없어요');
-      const s = (db.wakeSettings || {})[ownerId];
-      const now = kstNow();
-      const st = wakeStatus(s, (db.wakeLogs || []).find((l) => l.userId === ownerId && l.day === now.day), now);
-      if (st === 'done') throw new ApiError('벌써 일어났어요');
-      if (st !== 'late') throw new ApiError('아직 깨울 때가 아니에요');
-      db.wakePokes = (db.wakePokes || []).filter((p) => Date.now() - p.at < 86400e3);
-      const mine = db.wakePokes.filter((p) => p.from === me && p.to === ownerId);
-      if (mine.filter((p) => Date.now() - p.at < 60e3).length >= 3) throw new ApiError('잠깐만요, 1분에 3번까지 깨울 수 있어요');
-      if (mine.length >= 30) throw new ApiError('오늘은 더 깨울 수 없어요');
-      db.wakePokes.push({ from: me, to: ownerId, at: Date.now() });
     }),
 
   tripNotes: (tripId) => run((db) => (db.tripNotes || []).filter((n) => n.tripId === tripId), false),
@@ -1086,7 +1030,6 @@ export const api = {
       db.users = db.users.filter((u) => u.id !== userId);
       db.diary = (db.diary || []).filter((d) => d.userId !== userId);
       if (db.wakeSettings) delete db.wakeSettings[userId];
-      db.wakeBuddies = (db.wakeBuddies || []).filter((b) => b.userId !== userId && b.buddyId !== userId);
       db.wakeLogs = (db.wakeLogs || []).filter((l) => l.userId !== userId);
       db.session = null;
     }),
@@ -1187,19 +1130,6 @@ export const api = {
       const t2 = { id: uid(), name: '🍊 제주 여행', inviteCode: 'JEJUDEMO', ownerId: nick('서연'), ...jeju };
       db.trips = [...(db.trips || []).filter((t) => t.inviteCode !== 'JEJUDEMO'), t1, t2];
       db.tripMembers = [...(db.tripMembers || []), tm(t1.id, userId), tm(t1.id, nick('민지')), tm(t1.id, nick('준호')), tm(t2.id, nick('서연'))];
-      // ⏰ 기상 미션: 준호는 20분 전 기상 목표인데 아직 안 일어남(나를 깨워 줄 친구로 고름), 민지는 제때 일어남
-      const nowMin = kstNow().min;
-      const all = [0, 1, 2, 3, 4, 5, 6];
-      db.wakeSettings = {
-        ...(db.wakeSettings || {}),
-        [nick('준호')]: { wakeTime: toHHMM(Math.max(0, nowMin - 20)), days: all, windowMin: 10, method: 'photo', enabled: true },
-        [nick('민지')]: { wakeTime: toHHMM(Math.max(0, nowMin - 40)), days: all, windowMin: 10, method: 'math', enabled: true },
-      };
-      db.wakeBuddies = [...(db.wakeBuddies || []), { userId: nick('준호'), buddyId: userId }, { userId: nick('민지'), buddyId: userId }];
-      db.wakeLogs = [...(db.wakeLogs || []), {
-        userId: nick('민지'), day: today, goal: db.wakeSettings[nick('민지')].wakeTime,
-        wokeAt: new Date(Date.now() - 36 * 60e3).toISOString(), lateMin: 0, method: 'math',
-      }];
       return g;
     }),
 

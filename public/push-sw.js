@@ -9,7 +9,7 @@ self.addEventListener('push', (event) => {
     data = { body: event.data ? event.data.text() : '' };
   }
   const wake = typeof data.kind === 'string' && data.kind.startsWith('wake');
-  const urgent = data.kind === 'wake_poke' || data.kind === 'wake_late';
+  const urgent = data.kind === 'wake_late';
   event.waitUntil(
     self.registration.showNotification(data.title || '우리끼리', {
       body: data.body || '새 알림이 있어요',

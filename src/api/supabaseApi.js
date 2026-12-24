@@ -42,6 +42,7 @@ const toTripPlace = (p) => ({
 });
 const wakeSettingsRow = (r) => r && ({
   wakeTime: r.wake_time.slice(0, 5), days: r.days, windowMin: r.window_min, method: r.method, enabled: r.enabled,
+  level: r.level, mathCount: r.math_count,
   since: kstDate(new Date(r.created_at)),
 });
 const wakeLogRow = (r) => ({ day: r.day, goal: r.goal.slice(0, 5), wokeAt: r.woke_at, lateMin: r.late_min, method: r.method });
@@ -613,73 +614,26 @@ export const api = {
     check(await supabase.from('diary_entries').delete().eq('day', day));
   },
 
-  // ----- ⏰ 기상 미션 -----
-  /** 내 기상 설정·깨워 줄 친구·최근 90일 기록 */
+  // ----- ⏰ 기상 미션 (나만 봄) -----
+  /** 내 기상 설정과 최근 90일 기록 */
   wakeMine: async () => {
     const me = await myId();
-    const [set, bud, logs] = await Promise.all([
+    const [set, logs] = await Promise.all([
       supabase.from('wake_settings').select('*').eq('user_id', me).maybeSingle(),
-      supabase.from('wake_buddies').select('buddy_id').eq('user_id', me),
       supabase.from('wake_logs').select('*').eq('user_id', me).gte('day', addDays(todayKST(), -90)).order('day', { ascending: false }),
     ]);
-    const ids = check(bud).map((b) => b.buddy_id);
-    const names = ids.length ? check(await supabase.from('profiles').select('id, nickname').in('id', ids)) : [];
-    return {
-      settings: wakeSettingsRow(check(set)),
-      buddies: ids.map((id) => ({ id, nickname: names.find((n) => n.id === id)?.nickname || '알 수 없음' })),
-      logs: check(logs).map(wakeLogRow),
-    };
+    return { settings: wakeSettingsRow(check(set)), logs: check(logs).map(wakeLogRow) };
   },
 
   saveWakeSettings: async (s) => {
     check(await supabase.from('wake_settings').upsert({ // created_at(since)은 처음 한 번만 정해진다
-      wake_time: s.wakeTime, days: s.days, window_min: s.windowMin, method: s.method, enabled: s.enabled,
+      wake_time: s.wakeTime, days: s.days, window_min: s.windowMin, method: s.method,
+      level: s.level, math_count: s.mathCount, enabled: s.enabled,
     }, { onConflict: 'user_id' }));
-  },
-
-  /** 미션 그룹·여행방을 같이 쓰는 사람 (깨워 줄 친구 후보) */
-  wakeCandidates: async () => check(await supabase.rpc('wake_candidates')),
-
-  addWakeBuddy: async (buddyId) => {
-    check(await supabase.from('wake_buddies').upsert({ buddy_id: buddyId }, { onConflict: 'user_id,buddy_id', ignoreDuplicates: true }));
-  },
-
-  /** 내 깨워 줄 친구에서 빼기 */
-  removeWakeBuddy: async (buddyId) => {
-    const me = await myId();
-    check(await supabase.from('wake_buddies').delete().eq('user_id', me).eq('buddy_id', buddyId));
-  },
-
-  /** 내가 깨워 주던 친구 그만 깨우기 */
-  leaveWakeBuddy: async (ownerId) => {
-    const me = await myId();
-    check(await supabase.from('wake_buddies').delete().eq('user_id', ownerId).eq('buddy_id', me));
   },
 
   /** 일어났어요 인증 (시각은 서버가 잰다) */
   wakeCheckin: async (method) => wakeLogRow(check(await supabase.rpc('wake_checkin', { p_method: method }))),
-
-  /** 나를 깨워 줄 친구로 고른 사람들과 오늘 상태 */
-  wakeFriends: async () => {
-    const me = await myId();
-    const owners = check(await supabase.from('wake_buddies').select('user_id').eq('buddy_id', me)).map((r) => r.user_id);
-    if (!owners.length) return [];
-    const [names, sets, logs] = await Promise.all([
-      supabase.from('profiles').select('id, nickname').in('id', owners),
-      supabase.from('wake_settings').select('*').in('user_id', owners),
-      supabase.from('wake_logs').select('*').in('user_id', owners).eq('day', todayKST()),
-    ]);
-    return owners.map((id) => ({
-      id,
-      nickname: check(names).find((n) => n.id === id)?.nickname || '알 수 없음',
-      settings: wakeSettingsRow(check(sets).find((s) => s.user_id === id)),
-      today: ((l) => (l ? wakeLogRow(l) : null))(check(logs).find((l) => l.user_id === id)),
-    }));
-  },
-
-  wakePoke: async (ownerId) => {
-    check(await supabase.rpc('wake_poke', { p_owner: ownerId }));
-  },
 
   /** 📝 메모·준비물: { id, day, body, done } */
   tripNotes: async (tripId) => {

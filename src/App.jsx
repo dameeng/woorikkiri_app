@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, topicChangeStatus } from './api';
 
 const IS_MOCK = api.mode === 'mock';
@@ -14,6 +14,7 @@ import { DEFAULT_PREFS, currentSubscription, disablePush, enablePush, pushSuppor
 import { DiaryScreen } from './diary/Diary';
 import AppDock from './home/AppDock';
 import { WakeScreen } from './wake/Wake';
+import { kstNow, wakeStatus } from './wake/rules';
 // 제주 여행 화면은 지도 라이브러리와 장소 파일이 커서, 들어갈 때만 불러온다
 const JejuTrip = lazy(() => import('./trip/JejuTrip'));
 
@@ -2201,13 +2202,20 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="⏰ 기상 미션">
           <ul>
-            <li>방 목록 맨 아래 박스 줄의 두 번째 칸 <b>기상</b>을 눌러요. 처음에는 <b>기상 시간 · 요일 · 인증 시간(5~30분) · 인증 방법</b>을 정해요. 기상 시간은 23시 전으로만 정할 수 있어요</li>
+            <li>방 목록 맨 아래 박스 줄의 두 번째 칸 <b>기상</b>을 눌러요. 처음에는 <b>기상 시간 · 요일 · 인증 시간(5~30분) · 인증 방법 · 난이도</b>를 정해요. 기상 시간은 23시 전으로만 정할 수 있어요. 나만 보는 미션이라 친구에게는 알림이 가지 않아요</li>
             <li>아침에 앱을 열고 인증해요. <b>목표 30분 전부터</b> 인증할 수 있고, <b>목표 + 인증 시간 안</b>에 하면 성공, 그 뒤에 하면 <b>지각</b>으로 남아요. 시각은 휴대폰 시계가 아니라 <b>서버의 한국 시간</b>으로 재요</li>
-            <li>인증 방법: <b>📸 사진</b>(앱에서 바로 찍기, 세면대나 창밖처럼 일어나서 걸어가야 찍을 수 있는 곳) 또는 <b>🧮 암산 3문제</b>(틀리면 새 문제). 인증 화면에서 서로 바꿀 수 있어요. <b>사진은 어디에도 저장되지 않아요</b></li>
-            <li>인증 마감이 지나도 소식이 없으면 <b>나와 내가 고른 친구들</b>에게 알림이 가요(하루 한 번). 친구는 <b>👊 깨우기</b>로 내 폰에 알림을 보낼 수 있어요 (한 사람이 1분에 3번, 하루 30번까지). 인증하면 친구들에게 <b>기상 완료</b> 알림이 가요</li>
-            <li><b>깨워 줄 친구</b>는 ⚙️ 설정에서 미션 그룹·여행방을 같이 쓰는 사람 중 10명까지 골라요. 고른 친구는 내 기상 시간과 기록을 볼 수 있어요. 친구 쪽에서 <b>그만 깨우기</b>로 빠질 수도 있어요</li>
+            <li>인증 방법은 네 가지예요. 설정에서 <b>🎯 미리 풀어 보기</b>로 연습할 수 있어요(기록 안 됨)
+              <ul>
+                <li><b>🧮 암산</b>: 3 · 5 · 10문제. 쉬움(7 + 8) · 보통(47 + 38, 23 × 6) · 어려움(486 + 357, 27 × 8 − 31). 틀리면 새 문제가 나와요</li>
+                <li><b>⌨️ 따라 쓰기</b>: 화면의 <b>명언·속담</b>을 똑같이 쳐요. 쉬움(짧은 속담) · 보통(한 줄 명언) · 어려움(긴 명언). 붙여넣기는 안 되고, 틀리면 몇 번째 글자부터 다른지 알려 줘요. 띄어쓰기 여러 칸은 한 칸으로 봐요</li>
+                <li><b>🟦 순서 기억</b>: 3x3 칸에 색이 아무 데나 순서대로 켜지면, 같은 순서로 칸을 눌러요. 쉬움 4칸 · 보통 5칸 · 어려움 7칸. 틀리면 새 순서로 다시 해요</li>
+                <li><b>📸 사진</b>: 앱에서 바로 찍기(세면대나 창밖처럼 일어나서 걸어가야 찍을 수 있는 곳). <b>사진은 어디에도 저장되지 않아요</b></li>
+              </ul>
+            </li>
+            <li><b>인증할 시간이 되면 문제 화면만</b> 꽉 차게 나와요 (위에 남은 시간 한 줄). 그 시간에 앱을 열면 방 목록을 거치지 않고 바로 문제 화면으로 가요. 기록과 설정은 다 푼 뒤에 보여요</li>
+            <li>인증 마감이 지나도 소식이 없으면 <b>나에게</b> 알림이 가요(하루 한 번, 진동 길게)</li>
             <li>기록에는 🔥 연속 성공(쉬는 요일은 건너뜀), 평균 기상 시각, 이번 달 성공 수, 달력(초록 = 제때 · 노랑 = 지각 · 빨강 = 못 함)이 나와요. 미션을 시작한 날부터 세요</li>
-            <li>박스에는 기상 시간과 🔥 연속 일수가 보이고, <b>지금 인증할 시간</b>이거나 <b>깨워 줄 친구가 늦잠</b> 중이면 빨간 점이 찍혀요</li>
+            <li>박스에는 기상 시간과 🔥 연속 일수가 보이고, <b>지금 인증할 시간</b>이면 빨간 점이 찍혀요</li>
             <li>알림은 이 기기 알림을 켜야 와요. 웹앱은 꺼져 있을 때 알람 소리를 낼 수 없으니 <b>휴대폰 기본 알람도 같은 시간</b>에 맞춰 두세요</li>
           </ul>
         </GuideSection>
@@ -2706,6 +2714,19 @@ export default function App() {
       refresh(); // 로그인·로그아웃, 메일 확인 링크로 돌아왔을 때
     });
   }, []);
+
+  // ⏰ 기상 인증 시간에 앱을 열면 바로 문제 화면으로 (앱을 연 뒤 한 번만)
+  const wakeChecked = useRef(null);
+  useEffect(() => {
+    if (!user || user.needsNickname || wakeChecked.current === user.id) return;
+    wakeChecked.current = user.id;
+    api.wakeMine().then((m) => {
+      const now = kstNow();
+      if (wakeStatus(m.settings, m.logs.find((l) => l.day === now.day), now) === 'open') {
+        setTrip(null); setGroup(null); setDockApp('wake');
+      }
+    }).catch(() => {});
+  }, [user]);
 
   const logout = async () => { await api.logout(); setGroup(null); setDockApp(null); setUser(null); };
   const leaveToPicker = useCallback(() => setGroup(null), []);

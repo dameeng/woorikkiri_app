@@ -40,12 +40,12 @@ const toTripPlace = (p) => ({
   id: p.id, name: p.name, cat: p.cat, address: p.address, lat: p.lat, lng: p.lng, kakaoId: p.kakao_id,
   detail: p.memo, createdBy: p.created_by, custom: true,
 });
-const wakeSettingsRow = (r) => r && ({
-  wakeTime: r.wake_time.slice(0, 5), days: r.days, windowMin: r.window_min, method: r.method, enabled: r.enabled,
-  level: r.level, mathCount: r.math_count,
+const wakeAlarmRow = (r) => ({
+  id: r.id, label: r.label, wakeTime: r.wake_time.slice(0, 5), days: r.days, windowMin: r.window_min, method: r.method,
+  enabled: r.enabled, level: r.level, mathCount: r.math_count,
   since: kstDate(new Date(r.created_at)),
 });
-const wakeLogRow = (r) => ({ day: r.day, goal: r.goal.slice(0, 5), wokeAt: r.woke_at, lateMin: r.late_min, method: r.method });
+const wakeLogRow = (r) => ({ alarmId: r.alarm_id, day: r.day, goal: r.goal.slice(0, 5), wokeAt: r.woke_at, lateMin: r.late_min, method: r.method });
 const toTripMessage = (r) => ({ id: r.id, userId: r.user_id, kind: r.kind, body: r.body, placeId: r.place_id, createdAt: r.created_at });
 
 async function myId() {
@@ -615,25 +615,37 @@ export const api = {
   },
 
   // ----- ⏰ 기상 미션 (나만 봄) -----
-  /** 내 기상 설정과 최근 90일 기록 */
+  /** 내 알람(시간 순)과 최근 90일 기록 */
   wakeMine: async () => {
     const me = await myId();
-    const [set, logs] = await Promise.all([
-      supabase.from('wake_settings').select('*').eq('user_id', me).maybeSingle(),
+    const [alarms, logs] = await Promise.all([
+      supabase.from('wake_alarms').select('*').eq('user_id', me).order('wake_time').order('created_at'),
       supabase.from('wake_logs').select('*').eq('user_id', me).gte('day', addDays(todayKST(), -90)).order('day', { ascending: false }),
     ]);
-    return { settings: wakeSettingsRow(check(set)), logs: check(logs).map(wakeLogRow) };
+    return { alarms: check(alarms).map(wakeAlarmRow), logs: check(logs).map(wakeLogRow) };
   },
 
-  saveWakeSettings: async (s) => {
-    check(await supabase.from('wake_settings').upsert({ // created_at(since)은 처음 한 번만 정해진다
-      wake_time: s.wakeTime, days: s.days, window_min: s.windowMin, method: s.method,
-      level: s.level, math_count: s.mathCount, enabled: s.enabled,
-    }, { onConflict: 'user_id' }));
+  /** 알람 만들기(id 없음) / 고치기. 만든 날(since)은 처음 한 번만 정해진다 */
+  saveWakeAlarm: async (a) => {
+    const row = {
+      label: (a.label || '').trim(), wake_time: a.wakeTime, days: a.days, window_min: a.windowMin, method: a.method,
+      level: a.level, math_count: a.mathCount, enabled: a.enabled,
+    };
+    if (a.id) check(await supabase.from('wake_alarms').update(row).eq('id', a.id));
+    else check(await supabase.from('wake_alarms').insert(row));
+  },
+
+  setWakeAlarmEnabled: async (id, enabled) => {
+    check(await supabase.from('wake_alarms').update({ enabled }).eq('id', id));
+  },
+
+  deleteWakeAlarm: async (id) => {
+    check(await supabase.from('wake_alarms').delete().eq('id', id));
   },
 
   /** 일어났어요 인증 (시각은 서버가 잰다) */
-  wakeCheckin: async (method) => wakeLogRow(check(await supabase.rpc('wake_checkin', { p_method: method }))),
+  wakeCheckin: async (alarmId, method) =>
+    wakeLogRow(check(await supabase.rpc('wake_checkin', { p_alarm: alarmId, p_method: method }))),
 
   /** 📝 메모·준비물: { id, day, body, done } */
   tripNotes: async (tripId) => {

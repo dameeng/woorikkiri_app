@@ -14,7 +14,7 @@ import { DEFAULT_PREFS, currentSubscription, disablePush, enablePush, pushSuppor
 import { DiaryScreen } from './diary/Diary';
 import AppDock from './home/AppDock';
 import { WakeScreen } from './wake/Wake';
-import { kstNow, wakeStatus } from './wake/rules';
+import { kstNow, currentAlarm } from './wake/rules';
 // 제주 여행 화면은 지도 라이브러리와 장소 파일이 커서, 들어갈 때만 불러온다
 const JejuTrip = lazy(() => import('./trip/JejuTrip'));
 
@@ -2202,7 +2202,9 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="⏰ 기상 미션">
           <ul>
-            <li>방 목록 맨 아래 박스 줄의 두 번째 칸 <b>기상</b>을 눌러요. 처음에는 <b>기상 시간 · 요일 · 인증 시간(5~30분) · 인증 방법 · 난이도</b>를 정해요. 기상 시간은 23시 전으로만 정할 수 있어요. 나만 보는 미션이라 친구에게는 알림이 가지 않아요</li>
+            <li>방 목록 맨 아래 박스 줄의 두 번째 칸 <b>기상</b>을 눌러요. 처음에는 첫 알람의 <b>기상 시간 · 요일 · 인증 시간(5~30분) · 인증 방법 · 난이도</b>를 정해요. 기상 시간은 23시 전으로만 정할 수 있어요. 나만 보는 미션이라 친구에게는 알림이 가지 않아요</li>
+            <li><b>알람은 10개까지</b> 만들 수 있어요. 목록 아래 <b>+ 알람 추가</b>로 만들고, 알람을 누르면 고치거나 지울 수 있어요. 알람마다 시간 · 요일 · 방법 · 난이도 · 이름(선택)을 따로 정해요. 알람을 지워도 지난 기록은 남아요</li>
+            <li>목록 오른쪽 <b>스위치</b>로 알람을 바로 껐다 켤 수 있어요. 꺼진 알람은 인증할 수 없고, 늦잠 알림도 안 가고, 기록·연속 일수에서도 빠져요</li>
             <li>아침에 앱을 열고 인증해요. <b>목표 30분 전부터</b> 인증할 수 있고, <b>목표 + 인증 시간 안</b>에 하면 성공, 그 뒤에 하면 <b>지각</b>으로 남아요. 시각은 휴대폰 시계가 아니라 <b>서버의 한국 시간</b>으로 재요</li>
             <li>인증 방법은 네 가지예요. 설정에서 <b>🎯 미리 풀어 보기</b>로 연습할 수 있어요(기록 안 됨)
               <ul>
@@ -2212,10 +2214,10 @@ function UsageGuide({ onBack }) {
                 <li><b>📸 사진</b>: 앱에서 바로 찍기(세면대나 창밖처럼 일어나서 걸어가야 찍을 수 있는 곳). <b>사진은 어디에도 저장되지 않아요</b></li>
               </ul>
             </li>
-            <li><b>인증할 시간이 되면 문제 화면만</b> 꽉 차게 나와요 (위에 남은 시간 한 줄). 그 시간에 앱을 열면 방 목록을 거치지 않고 바로 문제 화면으로 가요. 기록과 설정은 다 푼 뒤에 보여요</li>
-            <li>인증 마감이 지나도 소식이 없으면 <b>나에게</b> 알림이 가요(하루 한 번, 진동 길게)</li>
-            <li>기록에는 🔥 연속 성공(쉬는 요일은 건너뜀), 평균 기상 시각, 이번 달 성공 수, 달력(초록 = 제때 · 노랑 = 지각 · 빨강 = 못 함)이 나와요. 미션을 시작한 날부터 세요</li>
-            <li>박스에는 기상 시간과 🔥 연속 일수가 보이고, <b>지금 인증할 시간</b>이면 빨간 점이 찍혀요</li>
+            <li><b>인증할 시간이 되면 그 알람의 문제 화면만</b> 꽉 차게 나와요 (위에 알람 시각과 남은 시간 한 줄). 그 시간에 앱을 열면 방 목록을 거치지 않고 바로 문제 화면으로 가요. <b>알람마다 따로</b> 풀어야 하고, 인증 시간이 겹치면 이른 알람부터 나와요. 마감 뒤 1시간이 지나면 목록에 "오늘은 못 했어요"로 남아요</li>
+            <li>알람 마감이 지나도 소식이 없으면 <b>나에게</b> 알림이 가요(알람마다 하루 한 번, 진동 길게)</li>
+            <li>기록에는 🔥 연속 성공, 평균 기상 시각(그날 가장 먼저 푼 시각), 이번 달 성공 수, 달력이 나와요. <b>그날 켜진 알람을 전부 제때 풀어야</b> 그날 성공이에요 (초록 = 전부 제때 · 노랑 = 늦은 알람 있음 · 빨강 = 못 푼 알람 있음). 켜진 알람이 없는 요일은 건너뛰고, 알람을 만든 날부터 세요</li>
+            <li>박스에는 다음 알람 시각과 🔥 연속 일수가 보이고, <b>지금 풀 알람</b>이 있으면 빨간 점이 찍혀요</li>
             <li>알림은 이 기기 알림을 켜야 와요. 웹앱은 꺼져 있을 때 알람 소리를 낼 수 없으니 <b>휴대폰 기본 알람도 같은 시간</b>에 맞춰 두세요</li>
           </ul>
         </GuideSection>
@@ -2721,8 +2723,7 @@ export default function App() {
     if (!user || user.needsNickname || wakeChecked.current === user.id) return;
     wakeChecked.current = user.id;
     api.wakeMine().then((m) => {
-      const now = kstNow();
-      if (wakeStatus(m.settings, m.logs.find((l) => l.day === now.day), now) === 'open') {
+      if (currentAlarm(m.alarms, m.logs, kstNow(), true)) {
         setTrip(null); setGroup(null); setDockApp('wake');
       }
     }).catch(() => {});

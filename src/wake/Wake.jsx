@@ -1,9 +1,10 @@
 // =====================================================================
 // ⏰ 기상 미션 (나만 쓰는 작은 앱, 박스 줄 두 번째 칸)
-//   - WakeAppIcon: 박스 겉에 기상 시간과 🔥연속 일수, 지금 인증해야 하면 빨간 점
-//   - WakeScreen: 오늘 인증 · 기록 · 설정
+//   - WakeAppIcon: 박스 겉에 다음 알람 시각과 🔥연속 일수, 지금 풀 알람이 있으면 빨간 점
+//   - WakeScreen: 알람 목록(스위치로 켜고 끄기) · 알람 추가·수정 · 기록
+//     인증할 시간이 되면 그 알람의 문제만 꽉 차게 나온다
 //   - 인증 방법: 🧮 암산(난이도·문제 수) / ⌨️ 따라 쓰기(난이도) / 🟦 3x3 순서 기억(난이도) / 📸 사진
-// 인증 시각은 서버가 한국 시간으로 잰다 (supabase/migrations/021, 022)
+// 인증 시각은 서버가 한국 시간으로 잰다 (supabase/migrations/021~023)
 // 사진은 일어났는지 확인하는 데만 쓰고 어디에도 저장하지 않는다.
 // =====================================================================
 import { useEffect, useRef, useState } from 'react';
@@ -11,8 +12,8 @@ import { api } from '../api';
 import { addDays } from '../lib/date';
 import { pushSupport, currentSubscription, enablePush } from '../lib/push';
 import {
-  DOW, DEFAULT_WAKE, EARLY_MIN, METHODS, LEVELS, MATH_COUNTS, MEMORY_LEN, methodText,
-  kstNow, wakeStatus, lateMinutes, wakeStreak, monthStats, isWakeDay, toMin, toHHMM,
+  DOW, DEFAULT_WAKE, EARLY_MIN, MAX_ALARMS, METHODS, LEVELS, MATH_COUNTS, MEMORY_LEN, methodText, daysText,
+  kstNow, wakeStatus, lateMinutes, wakeStreak, monthStats, dayResult, alarmLog, currentAlarm, nextAlarm, toMin, toHHMM,
   mathQuestion, typingSentence, memorySequence,
 } from './rules';
 
@@ -38,19 +39,21 @@ export function WakeAppIcon() {
     api.wakeMine().then(setMine).catch(() => {});
   }, [now.day]);
 
-  const s = mine?.settings;
-  const st = s ? wakeStatus(s, mine.logs.find((l) => l.day === now.day), now) : 'off';
-  const streak = s ? wakeStreak(s, mine.logs, now.day) : 0;
-  const dot = st === 'open' || st === 'late';
+  const alarms = mine?.alarms || [];
+  const logs = mine?.logs || [];
+  const next = nextAlarm(alarms, logs, now);
+  const due = currentAlarm(alarms, logs, now);
+  const streak = wakeStreak(alarms.filter((a) => a.enabled), logs, now.day);
+  const shown = due || next?.alarm;
   return (
-    <span className="dock-date" aria-label={`기상 미션${s ? ` ${s.wakeTime}` : ''}${dot ? ', 지금 인증할 시간' : ''}`}>
-      {s && s.enabled ? (
+    <span className="dock-date" aria-label={`기상 미션${shown ? ` ${shown.wakeTime}` : ''}${due ? ', 지금 인증할 시간' : ''}`}>
+      {shown ? (
         <>
-          <b className="dock-time">{s.wakeTime}</b>
-          <small>{streak ? `🔥${streak}` : st === 'done' ? '☀️' : '기상'}</small>
+          <b className="dock-time">{shown.wakeTime}</b>
+          <small>{streak ? `🔥${streak}` : '기상'}</small>
         </>
       ) : <b>⏰</b>}
-      {dot && <i className="dock-dot" />}
+      {due && <i className="dock-dot" />}
     </span>
   );
 }
@@ -82,122 +85,141 @@ function PushHint({ user }) {
 export function WakeScreen({ user, onBack }) {
   const now = useKstNow();
   const [mine, setMine] = useState(null);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(null); // null: 목록 / {}: 새 알람 / 알람: 수정
   const [error, setError] = useState('');
 
-  const load = () => {
-    api.wakeMine().then((m) => { setMine(m); if (!m.settings) setEditing(true); }).catch((e) => setError(e.message));
+  const load = () => api.wakeMine().then(setMine).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+
+  const alarms = mine?.alarms || [];
+  const logs = mine?.logs || [];
+  const due = mine && !editing ? currentAlarm(alarms, logs, now) : null;
+
+  // 인증할 시간이면 그 알람의 문제만 꽉 차게 (목록·기록은 다 푼 뒤에)
+  if (due) return <MissionOnly key={due.id} a={due} now={now} onDone={load} onBack={onBack} />;
+
+  const first = mine && !alarms.length;
+  const edit = editing || (first ? {} : null);
+  const toggle = async (a) => {
+    setError('');
+    setMine({ ...mine, alarms: alarms.map((x) => (x.id === a.id ? { ...x, enabled: !a.enabled } : x)) });
+    try { await api.setWakeAlarmEnabled(a.id, !a.enabled); } catch (e) { setError(e.message); }
+    load();
   };
-  useEffect(load, []);
-
-  const s = mine?.settings;
-  const todayLog = mine?.logs.find((l) => l.day === now.day);
-  const st = wakeStatus(s, todayLog, now);
-
-  // 인증할 시간이면 문제만 꽉 차게 (시계·기록·설정은 다 푼 뒤에)
-  if (s && !editing && (st === 'open' || st === 'late')) {
-    return <MissionOnly s={s} st={st} now={now} onDone={load} onBack={onBack} />;
-  }
 
   return (
     <div className="page wake">
       <header className="topbar">
-        <button className="link back-link" onClick={onBack}>‹ 돌아가기</button>
-        <h2>⏰ 기상 미션</h2>
-        {s ? <button className="link small" onClick={() => setEditing(!editing)}>{editing ? '닫기' : '⚙️ 설정'}</button> : <span />}
+        <button className="link back-link" onClick={edit && !first ? () => setEditing(null) : onBack}>‹ {edit && !first ? '목록' : '돌아가기'}</button>
+        <h2>{edit ? (edit.id ? '알람 수정' : first ? '⏰ 기상 미션' : '새 알람') : '⏰ 기상 미션'}</h2>
+        <span />
       </header>
       {error && <div className="error">{error}</div>}
       {!mine && !error && <div className="center-screen muted">불러오는 중…</div>}
 
-      {mine && editing && (
-        <WakeSettings first={!s} initial={{ ...DEFAULT_WAKE, ...s }} onSaved={() => { setEditing(false); load(); }} />
+      {mine && edit && (
+        <AlarmEditor
+          key={edit.id || 'new'} first={first} initial={{ ...DEFAULT_WAKE, ...edit }}
+          onSaved={() => { setEditing(null); load(); }}
+          onDeleted={() => { setEditing(null); load(); }}
+        />
       )}
 
-      {mine && s && <PushHint user={user} />}
-
-      {mine && s && !editing && (
+      {mine && !edit && (
         <>
-          <TodayCard s={s} st={st} now={now} log={todayLog} />
-          <WakeRecord s={s} logs={mine.logs} today={now.day} />
+          <PushHint user={user} />
+          <WakeRecord alarms={alarms.filter((a) => a.enabled)} logs={logs} today={now.day} />
+          <section className="wake-alarms">
+            {alarms.map((a) => (
+              <AlarmRow key={a.id} a={a} log={alarmLog(logs, a, now.day)} now={now} onOpen={() => setEditing(a)} onToggle={() => toggle(a)} />
+            ))}
+            {alarms.length < MAX_ALARMS
+              ? <button className="wake-add" onClick={() => setEditing({ ...DEFAULT_WAKE, wakeTime: nextFreeTime(alarms) })}>+ 알람 추가</button>
+              : <p className="muted small center">알람은 {MAX_ALARMS}개까지 만들 수 있어요</p>}
+          </section>
+          <p className="muted small wake-tip">
+            💡 휴대폰 기본 알람도 같은 시간에 맞춰 두세요. 웹앱은 꺼져 있을 때 소리를 낼 수 없어요. (안드로이드 앱 준비 중)
+          </p>
         </>
-      )}
-
-      {mine && (
-        <p className="muted small wake-tip">
-          💡 휴대폰 기본 알람도 같은 시간에 맞춰 두세요. 웹앱은 꺼져 있을 때 소리를 낼 수 없어요. (안드로이드 앱 준비 중)
-        </p>
       )}
     </div>
   );
 }
 
-/** 인증 시간: 문제 화면만. 위에는 남은 시간 한 줄, 아래에는 작은 나가기 */
-function MissionOnly({ s, st, now, onDone, onBack }) {
-  const left = (toMin(s.wakeTime) + s.windowMin) * 60 - (now.min * 60 + now.sec);
+/** 새 알람 기본 시간: 마지막 알람 30분 뒤 (없으면 07:00) */
+function nextFreeTime(alarms) {
+  if (!alarms.length) return DEFAULT_WAKE.wakeTime;
+  const last = Math.max(...alarms.map((a) => toMin(a.wakeTime)));
+  return toHHMM(Math.min(last + 30, 22 * 60 + 30));
+}
+
+/** 목록의 알람 한 줄: 시간 · 요일·방법 · 오늘 상태 · 켜기 스위치 */
+function AlarmRow({ a, log, now, onOpen, onToggle }) {
+  const st = wakeStatus(a, log, now);
+  const today = {
+    done: log && (log.lateMin ? `오늘 ${hhmm(log.wokeAt)} 인증 (지각 ${log.lateMin}분)` : `오늘 ☀️ ${hhmm(log.wokeAt)} 인증`),
+    early: `${toHHMM(toMin(a.wakeTime) - EARLY_MIN)}부터 인증 가능`,
+    rest: '오늘은 쉬는 날',
+    late: '오늘은 못 했어요',
+  }[st];
+  return (
+    <div className={`wake-alarm ${a.enabled ? '' : 'off'}`}>
+      <button className="wake-alarm-main" onClick={onOpen} aria-label={`${a.wakeTime} 알람 수정`}>
+        <span className="wake-alarm-time">{a.wakeTime}</span>
+        <span className="wake-alarm-desc">
+          {a.label && <b>{a.label} · </b>}{daysText(a.days)} · {methodText(a)}
+          {a.enabled && today && <><br /><span className={st === 'done' && !log.lateMin ? 'ok' : st === 'late' ? 'bad' : ''}>{today}</span></>}
+        </span>
+      </button>
+      <label className="wake-toggle" aria-label={`${a.wakeTime} 알람 ${a.enabled ? '끄기' : '켜기'}`}>
+        <input type="checkbox" checked={a.enabled} onChange={onToggle} />
+        <span />
+      </label>
+    </div>
+  );
+}
+
+/** 인증 시간: 그 알람의 문제 화면만. 위에는 남은 시간 한 줄, 아래에는 작은 나가기 */
+function MissionOnly({ a, now, onDone, onBack }) {
+  const st = wakeStatus(a, null, now);
+  const left = (toMin(a.wakeTime) + a.windowMin) * 60 - (now.min * 60 + now.sec);
   return (
     <div className="wake-focus">
       <div className={`wake-focus-top ${st}`}>
+        {a.wakeTime} {a.label || '알람'} ·{' '}
         {st === 'open'
           ? <>⏳ {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} 안에 풀면 성공</>
-          : <>⚠️ {lateMinutes(s, now)}분 늦었어요 · 지금이라도 풀어요</>}
+          : <>⚠️ {lateMinutes(a, now)}분 늦었어요 · 지금이라도 풀어요</>}
       </div>
       <div className="wake-focus-body">
-        <CheckIn s={s} onDone={onDone} />
+        <CheckIn a={a} onDone={onDone} />
       </div>
       <button className="link small wake-focus-out" onClick={onBack}>나가기</button>
     </div>
   );
 }
 
-/** 오늘 카드: 상태에 따라 안내 / 완료 (인증할 시간에는 MissionOnly 가 대신 나온다) */
-function TodayCard({ s, st, now, log }) {
-  const goal = toMin(s.wakeTime);
-  const deadline = toHHMM(goal + s.windowMin);
-  if (st === 'done') {
-    return (
-      <section className="card wake-today done">
-        <div className="wake-big">☀️ {hhmm(log.wokeAt)}</div>
-        <p>{log.lateMin ? `오늘은 ${log.lateMin}분 늦었어요. 내일은 제때!` : '오늘 기상 성공! 좋은 하루 보내세요'}</p>
-      </section>
-    );
-  }
-  if (st === 'off') return <section className="card"><p className="muted">기상 미션이 꺼져 있어요. ⚙️ 설정에서 켤 수 있어요.</p></section>;
-  if (st === 'rest') {
-    return <section className="card wake-today"><p>오늘({DOW[now.dow]})은 쉬는 날이에요 😴</p><p className="muted small">미션 요일: {s.days.map((d) => DOW[d]).join(' ')}</p></section>;
-  }
-  if (st === 'early') {
-    return (
-      <section className="card wake-today">
-        <div className="wake-big">{s.wakeTime}</div>
-        <p>오늘 목표 {s.wakeTime} · {deadline}까지 인증하면 성공</p>
-        <p className="muted small">{toHHMM(goal - EARLY_MIN)}부터 인증할 수 있어요 · {methodText(s)}</p>
-      </section>
-    );
-  }
-  return null;
-}
-
-/** 인증: 설정한 방법으로. 다 풀면 서버에 기록 */
-function CheckIn({ s, onDone }) {
+/** 인증: 알람에 정한 방법으로. 다 풀면 서버에 기록 */
+function CheckIn({ a, onDone }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const submit = async () => {
     setBusy(true); setError('');
     try {
-      await api.wakeCheckin(s.method);
+      await api.wakeCheckin(a.id, a.method);
       onDone();
     } catch (e) {
       setError(e.message);
       setBusy(false);
     }
   };
-  const props = { level: s.level, busy, onSolved: submit };
+  const props = { level: a.level, busy, onSolved: submit };
   return (
     <div className="wake-check">
-      {s.method === 'math' && <MathMission {...props} count={s.mathCount} />}
-      {s.method === 'typing' && <TypingMission {...props} />}
-      {s.method === 'memory' && <MemoryMission {...props} />}
-      {s.method === 'photo' && <PhotoMission {...props} />}
+      {a.method === 'math' && <MathMission {...props} count={a.mathCount} />}
+      {a.method === 'typing' && <TypingMission {...props} />}
+      {a.method === 'memory' && <MemoryMission {...props} />}
+      {a.method === 'photo' && <PhotoMission {...props} />}
       {error && <div className="error">{error}</div>}
     </div>
   );
@@ -351,16 +373,16 @@ function PhotoMission({ busy, onSolved }) {
   );
 }
 
-/** 기록: 연속·평균·이번 달 + 달력 */
-function WakeRecord({ s, logs, today }) {
-  const streak = wakeStreak(s, logs, today);
-  const m = monthStats(s, logs, today);
+
+/** 기록: 연속·평균·이번 달 + 달력 (그날 켜진 알람을 전부 제때 풀면 성공) */
+function WakeRecord({ alarms, logs, today }) {
+  const streak = wakeStreak(alarms, logs, today);
+  const m = monthStats(alarms, logs, today);
   const ym = today.slice(0, 7);
   const first = `${ym}-01`;
   const pad = new Date(`${first}T00:00:00Z`).getUTCDay();
   const days = [];
   for (let d = first; d.startsWith(ym); d = addDays(d, 1)) days.push(d);
-  const byDay = Object.fromEntries(logs.map((l) => [l.day, l]));
 
   return (
     <section className="card">
@@ -373,22 +395,24 @@ function WakeRecord({ s, logs, today }) {
         {DOW.map((d) => <span key={d} className="muted small">{d}</span>)}
         {Array.from({ length: pad }, (_, i) => <span key={`p${i}`} />)}
         {days.map((d) => {
-          const l = byDay[d];
-          const cls = l ? (l.lateMin ? 'late' : 'ok') : d < today && isWakeDay(s, d) ? 'miss' : '';
+          const r = d <= today ? dayResult(alarms, logs, d, today) : null;
+          const done = logs.filter((l) => l.day === d).sort((x, y) => x.wokeAt.localeCompare(y.wokeAt));
+          const cls = r === 'ok' ? 'ok' : r === 'late' ? 'late' : r === 'miss' ? 'miss' : '';
           return (
-            <span key={d} className={`wake-day ${cls} ${d === today ? 'today' : ''}`} title={l ? `${hhmm(l.wokeAt)} 기상${l.lateMin ? ` (지각 ${l.lateMin}분)` : ''}` : ''}>
+            <span key={d} className={`wake-day ${cls} ${d === today ? 'today' : ''}`}
+              title={done.map((l) => `${l.goal} 알람 → ${hhmm(l.wokeAt)}${l.lateMin ? ` (지각 ${l.lateMin}분)` : ''}`).join('\n')}>
               {Number(d.slice(8))}
             </span>
           );
         })}
       </div>
-      <p className="muted small">초록 = 제때 · 노랑 = 늦게라도 인증 · 빨강 = 못 함</p>
+      <p className="muted small">초록 = 그날 알람 전부 제때 · 노랑 = 늦은 알람 있음 · 빨강 = 못 푼 알람 있음</p>
     </section>
   );
 }
 
-/** 설정: 시간·요일·인증 시간·방법·난이도·켜기 */
-function WakeSettings({ first, initial, onSaved }) {
+/** 알람 추가·수정: 시간·요일·인증 시간·방법·난이도·이름 */
+function AlarmEditor({ first, initial, onSaved, onDeleted }) {
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -400,7 +424,12 @@ function WakeSettings({ first, initial, onSaved }) {
     if (!f.days.length) { setError('요일을 하루 이상 골라 주세요'); return; }
     if (f.wakeTime >= '23:00') { setError('기상 시간은 23시 전으로 정해 주세요'); return; }
     setBusy(true); setError('');
-    try { await api.saveWakeSettings(f); onSaved(); } catch (e) { setError(e.message); setBusy(false); }
+    try { await api.saveWakeAlarm(f); onSaved(); } catch (e) { setError(e.message); setBusy(false); }
+  };
+  const remove = async () => {
+    if (!window.confirm(`${f.wakeTime} 알람을 지울까요? 지난 기록은 남아요.`)) return;
+    setBusy(true); setError('');
+    try { await api.deleteWakeAlarm(f.id); onDeleted(); } catch (e) { setError(e.message); setBusy(false); }
   };
   const levelHelp = {
     math: { easy: '7 + 8 같은 한 자리', normal: '47 + 38, 23 × 6 같은 두 자리', hard: '486 + 357, 27 × 8 − 31 같은 세 자리·섞인 식' },
@@ -410,7 +439,7 @@ function WakeSettings({ first, initial, onSaved }) {
 
   return (
     <section className="card wake-settings">
-      {first && <p className="wake-intro">아침에 일어나서 <b>암산 · 따라 쓰기 · 순서 기억 · 사진</b> 중 하나로 인증하는 미션이에요. 마감까지 인증이 없으면 알림이 가요.</p>}
+      {first && <p className="wake-intro">아침에 일어나서 <b>암산 · 따라 쓰기 · 순서 기억 · 사진</b> 중 하나로 인증하는 미션이에요. 알람은 {MAX_ALARMS}개까지 만들 수 있고, 마감까지 인증이 없으면 알림이 가요.</p>}
       <label>기상 시간
         <input type="time" value={f.wakeTime} onChange={(e) => set('wakeTime', e.target.value)} />
       </label>
@@ -452,6 +481,9 @@ function WakeSettings({ first, initial, onSaved }) {
           </div>
         </div>
       )}
+      <label>이름 <span className="muted small">(선택, 20자까지)</span>
+        <input value={f.label} maxLength={20} placeholder="예: 운동 가는 날" onChange={(e) => set('label', e.target.value)} />
+      </label>
       {f.method !== 'photo' && (
         trying ? (
           <div className="wake-try">
@@ -463,14 +495,10 @@ function WakeSettings({ first, initial, onSaved }) {
           </div>
         ) : <button type="button" className="btn small" onClick={() => setTrying(true)}>🎯 미리 풀어 보기</button>
       )}
-      {!first && (
-        <label className="wake-switch">
-          <input type="checkbox" checked={f.enabled} onChange={(e) => set('enabled', e.target.checked)} /> 기상 미션 켜기
-        </label>
-      )}
       <p className="muted small">{f.wakeTime} 목표 → {toHHMM(toMin(f.wakeTime) - EARLY_MIN)}부터 인증 가능, {toHHMM(toMin(f.wakeTime) + f.windowMin)}까지 하면 성공</p>
       {error && <div className="error">{error}</div>}
       <button className="btn primary full" disabled={busy} onClick={save}>{busy ? '저장 중…' : first ? '기상 미션 시작하기' : '저장'}</button>
+      {f.id && <button className="link small danger-link" disabled={busy} onClick={remove}>이 알람 지우기</button>}
     </section>
   );
 }

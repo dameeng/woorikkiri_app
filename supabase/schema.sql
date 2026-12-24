@@ -2142,46 +2142,52 @@ create trigger check_diary_entry before insert or update on public.diary_entries
 revoke execute on function public.check_diary_entry() from public, anon, authenticated;
 
 -- =====================================================================
--- 23. (021, 022) ⏰ 기상 미션 (나만 쓰는 기상 시간 인증)
+-- 23. (021, 022, 023) ⏰ 기상 미션 (나만 쓰는 기상 알람 인증)
+--   알람은 한 사람에 10개까지, 알람마다 시간·요일·방법·난이도·켜기를 따로 정한다.
 --   인증 방법: 🧮 암산(난이도·문제 수) / ⌨️ 따라 쓰기 / 🟦 3x3 순서 기억 / 📸 사진(저장 안 함)
---   pg_cron 이 1분마다 wake_check() 를 실행해, 마감이 지났는데 인증이 없으면 나에게 알림을 만든다.
+--   pg_cron 이 1분마다 wake_check() 를 실행해, 알람 마감이 지났는데 인증이 없으면 나에게 알림을 만든다.
 --   알림 표는 방과 상관없는 기상 알림(group_id 없음)도 담는다.
 -- =====================================================================
 create extension if not exists pg_cron;
 
--- ---------- 내 기상 설정 ----------
-create table if not exists public.wake_settings (
-  user_id     uuid primary key default auth.uid() references public.profiles(id) on delete cascade,
+-- ---------- 내 알람 ----------
+create table if not exists public.wake_alarms (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  label       text not null default '' check (char_length(label) <= 20),
   wake_time   time not null default '07:00' check (wake_time < '23:00'),
   days        smallint[] not null default '{1,2,3,4,5}'                 -- 0 = 일요일 … 6 = 토요일
               check (days <@ '{0,1,2,3,4,5,6}'::smallint[] and cardinality(days) between 1 and 7),
   window_min  smallint not null default 10 check (window_min between 5 and 60),
-  method      text not null default 'math',
+  method      text not null default 'math' check (method in ('photo', 'math', 'typing', 'memory')),
   level       text not null default 'normal' check (level in ('easy', 'normal', 'hard')),
   math_count  smallint not null default 3 check (math_count in (3, 5, 10)),
   enabled     boolean not null default true,
   created_at  timestamptz not null default now(),   -- 이날부터 기록(못 한 날)을 센다
-  updated_at  timestamptz not null default now(),
-  constraint wake_settings_method_check check (method in ('photo', 'math', 'typing', 'memory'))
+  updated_at  timestamptz not null default now()
 );
+create index if not exists wake_alarms_user_idx on public.wake_alarms (user_id);
 
--- ---------- 기상 기록 (하루 한 줄, wake_checkin() 으로만 쓴다) ----------
+-- ---------- 기상 기록 (알람마다 하루 한 줄, wake_checkin() 으로만 쓴다. 알람을 지워도 기록은 남는다) ----------
 create table if not exists public.wake_logs (
+  id        bigint generated always as identity primary key,
   user_id   uuid not null references public.profiles(id) on delete cascade,
+  alarm_id  uuid references public.wake_alarms(id) on delete set null,
   day       date not null,
   goal      time not null,                 -- 그날의 목표 시각
   woke_at   timestamptz not null default now(),
   late_min  int not null default 0,        -- 인증 마감(목표 + 인증 시간)보다 늦은 분
   method    text not null,
-  primary key (user_id, day),
   constraint wake_logs_method_check check (method in ('photo', 'math', 'typing', 'memory'))
 );
+create unique index if not exists wake_logs_alarm_day on public.wake_logs (alarm_id, day);
+create index if not exists wake_logs_user_day on public.wake_logs (user_id, day);
 
--- ---------- "인증 시간이 지났어요" 알림을 보낸 날 (서버만 씀) ----------
+-- ---------- "인증 시간이 지났어요" 알림을 보낸 알람·날 (서버만 씀) ----------
 create table if not exists public.wake_alerts (
-  user_id  uuid not null references public.profiles(id) on delete cascade,
+  alarm_id uuid not null references public.wake_alarms(id) on delete cascade,
   day      date not null,
-  primary key (user_id, day)
+  primary key (alarm_id, day)
 );
 
 -- ---------- 알림 표 넓히기: 방과 상관없는 기상 알림도 담는다 ----------
@@ -2210,92 +2216,104 @@ begin
                      when 'comment' then s.want_comment else s.want_wake end;
 end $$;
 
-create or replace function public.touch_wake_settings()
-returns trigger language plpgsql security invoker set search_path = '' as $$
-begin new.updated_at := now(); return new; end $$;
-drop trigger if exists trg_touch_wake_settings on public.wake_settings;
-create trigger trg_touch_wake_settings before update on public.wake_settings
-for each row execute function public.touch_wake_settings();
+-- 한 사람에 10개까지, 주인·만든 날은 못 바꾼다
+create or replace function public.check_wake_alarm()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' then
+    if new.user_id <> old.user_id then raise exception '알람 주인은 바꿀 수 없어요'; end if;
+    new.updated_at := now();
+    new.created_at := old.created_at;
+    return new;
+  end if;
+  perform pg_advisory_xact_lock(hashtext('wake_alarms:' || new.user_id::text));
+  if (select count(*) from public.wake_alarms where user_id = new.user_id) >= 10 then
+    raise exception '알람은 10개까지 만들 수 있어요';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_check_wake_alarm on public.wake_alarms;
+create trigger trg_check_wake_alarm before insert or update on public.wake_alarms
+for each row execute function public.check_wake_alarm();
 
 -- ---------- 권한과 RLS: 나만 ----------
-alter table public.wake_settings enable row level security;
-alter table public.wake_logs     enable row level security;
-alter table public.wake_alerts   enable row level security;
+alter table public.wake_alarms enable row level security;
+alter table public.wake_logs   enable row level security;
+alter table public.wake_alerts enable row level security;
 revoke all on public.wake_alerts from anon, authenticated;
-grant select, insert, update, delete on public.wake_settings to authenticated;
+grant select, insert, update, delete on public.wake_alarms to authenticated;
 grant select on public.wake_logs to authenticated;
 
-drop policy if exists "기상 설정 조회" on public.wake_settings;
-create policy "기상 설정 조회" on public.wake_settings for select to authenticated
-  using (user_id = auth.uid());
-drop policy if exists "내 기상 설정 쓰기" on public.wake_settings;
-create policy "내 기상 설정 쓰기" on public.wake_settings for insert to authenticated
-  with check (user_id = auth.uid());
-drop policy if exists "내 기상 설정 고치기" on public.wake_settings;
-create policy "내 기상 설정 고치기" on public.wake_settings for update to authenticated
+drop policy if exists "내 알람 조회" on public.wake_alarms;
+create policy "내 알람 조회" on public.wake_alarms for select to authenticated using (user_id = auth.uid());
+drop policy if exists "내 알람 만들기" on public.wake_alarms;
+create policy "내 알람 만들기" on public.wake_alarms for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists "내 알람 고치기" on public.wake_alarms;
+create policy "내 알람 고치기" on public.wake_alarms for update to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
-drop policy if exists "내 기상 설정 지우기" on public.wake_settings;
-create policy "내 기상 설정 지우기" on public.wake_settings for delete to authenticated
-  using (user_id = auth.uid());
+drop policy if exists "내 알람 지우기" on public.wake_alarms;
+create policy "내 알람 지우기" on public.wake_alarms for delete to authenticated using (user_id = auth.uid());
 drop policy if exists "기상 기록 조회" on public.wake_logs;
 create policy "기상 기록 조회" on public.wake_logs for select to authenticated
   using (user_id = auth.uid());
 
--- ---------- 일어났어요 인증: 미션 요일에, 목표 30분 전부터 그날 자정 전까지, 하루 한 번 ----------
-create or replace function public.wake_checkin(p_method text)
+-- ---------- 일어났어요 인증: 이 알람의 요일에, 목표 30분 전부터, 알람마다 하루 한 번 ----------
+create or replace function public.wake_checkin(p_alarm uuid, p_method text)
 returns public.wake_logs language plpgsql security definer set search_path = '' as $$
-declare s public.wake_settings; v_now timestamp; v_day date; v_goal timestamp; r public.wake_logs;
+declare a public.wake_alarms; v_now timestamp; v_day date; v_goal timestamp; r public.wake_logs;
 begin
   if auth.uid() is null then raise exception '로그인이 필요해요'; end if;
   if p_method not in ('photo', 'math', 'typing', 'memory') then raise exception '인증 방법이 올바르지 않아요'; end if;
-  select * into s from public.wake_settings where user_id = auth.uid();
-  if s.user_id is null or not s.enabled then raise exception '기상 미션이 꺼져 있어요'; end if;
+  select * into a from public.wake_alarms where id = p_alarm and user_id = auth.uid();
+  if a.id is null then raise exception '알람을 찾을 수 없어요'; end if;
+  if not a.enabled then raise exception '꺼진 알람이에요'; end if;
   v_now := now() at time zone 'Asia/Seoul';
   v_day := v_now::date;
-  if not (extract(dow from v_now)::smallint = any (s.days)) then raise exception '오늘은 기상 미션 날이 아니에요'; end if;
-  v_goal := v_day + s.wake_time;
+  if not (extract(dow from v_now)::smallint = any (a.days)) then raise exception '오늘은 이 알람이 쉬는 날이에요'; end if;
+  v_goal := v_day + a.wake_time;
   if v_now < v_goal - interval '30 minutes' then
     raise exception '아직 일러요. % 부터 인증할 수 있어요', to_char(v_goal - interval '30 minutes', 'HH24:MI');
   end if;
-  insert into public.wake_logs (user_id, day, goal, woke_at, late_min, method)
-  values (auth.uid(), v_day, s.wake_time, now(),
-          greatest(0, ceil(extract(epoch from v_now - (v_goal + make_interval(mins => s.window_min))) / 60))::int,
+  insert into public.wake_logs (user_id, alarm_id, day, goal, woke_at, late_min, method)
+  values (auth.uid(), a.id, v_day, a.wake_time, now(),
+          greatest(0, ceil(extract(epoch from v_now - (v_goal + make_interval(mins => a.window_min))) / 60))::int,
           p_method)
-  on conflict (user_id, day) do nothing
+  on conflict (alarm_id, day) do nothing
   returning * into r;
-  if r.user_id is null then raise exception '오늘은 벌써 인증했어요'; end if;
+  if r.id is null then raise exception '이 알람은 오늘 벌써 인증했어요'; end if;
   return r;
 end $$;
 
--- ---------- 1분마다: 인증 마감이 지났는데 소식이 없으면 나에게 알림 (하루 한 번) ----------
+-- ---------- 1분마다: 알람 마감이 지났는데 인증이 없으면 나에게 알림 (알람마다 하루 한 번) ----------
 create or replace function public.wake_check()
 returns void language plpgsql security definer set search_path = '' as $$
 declare v_now timestamp := now() at time zone 'Asia/Seoul'; v_late uuid[];
 begin
   delete from public.wake_alerts where day < (v_now::date - 7);
   with late as (
-    insert into public.wake_alerts (user_id, day)
-    select s.user_id, v_now::date from public.wake_settings s
-     where s.enabled
-       and extract(dow from v_now)::smallint = any (s.days)
-       and v_now >= v_now::date + s.wake_time + make_interval(mins => s.window_min)
-       and v_now <  v_now::date + s.wake_time + make_interval(mins => s.window_min) + interval '30 minutes'
-       and not exists (select 1 from public.wake_logs l where l.user_id = s.user_id and l.day = v_now::date)
+    insert into public.wake_alerts (alarm_id, day)
+    select a.id, v_now::date from public.wake_alarms a
+     where a.enabled
+       and extract(dow from v_now)::smallint = any (a.days)
+       and v_now >= v_now::date + a.wake_time + make_interval(mins => a.window_min)
+       and v_now <  v_now::date + a.wake_time + make_interval(mins => a.window_min) + interval '30 minutes'
+       and not exists (select 1 from public.wake_logs l where l.alarm_id = a.id and l.day = v_now::date)
     on conflict do nothing
-    returning user_id
+    returning alarm_id
   )
-  select array_agg(user_id) into v_late from late;
+  select array_agg(alarm_id) into v_late from late;
   if v_late is null then return; end if;     -- 알림이 없으면 푸시도 부르지 않는다
 
   insert into public.notifications (recipient, actor, kind, body)
-  select s.user_id, null, 'wake_late',
-         format('⏰ 인증 시간이 지났어요! 지금 일어나서 인증하세요 (목표 %s)', to_char(s.wake_time, 'HH24:MI'))
-    from public.wake_settings s where s.user_id = any (v_late);
+  select a.user_id, null, 'wake_late',
+         format('⏰ %s 알람 인증 시간이 지났어요! 지금 일어나서 인증하세요%s',
+                to_char(a.wake_time, 'HH24:MI'), case when a.label <> '' then ' (' || a.label || ')' else '' end)
+    from public.wake_alarms a where a.id = any (v_late);
 end $$;
 
-revoke execute on function public.wake_checkin(text) from public, anon;
-grant execute on function public.wake_checkin(text) to authenticated;
-revoke execute on function public.wake_check(), public.touch_wake_settings() from public, anon, authenticated;
+revoke execute on function public.wake_checkin(uuid, text) from public, anon;
+grant execute on function public.wake_checkin(uuid, text) to authenticated;
+revoke execute on function public.wake_check(), public.check_wake_alarm() from public, anon, authenticated;
 
 select cron.unschedule(jobid) from cron.job where jobname = 'wake-check';
 select cron.schedule('wake-check', '* * * * *', 'select public.wake_check()');

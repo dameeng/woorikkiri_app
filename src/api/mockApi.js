@@ -720,33 +720,59 @@ export const api = {
     run((db) => {
       const me = db.session;
       return {
-        settings: (db.wakeSettings || {})[me] || null,
+        alarms: (db.wakeAlarms || []).filter((a) => a.userId === me)
+          .sort((a, b) => a.wakeTime.localeCompare(b.wakeTime) || a.createdAt.localeCompare(b.createdAt)),
         logs: (db.wakeLogs || []).filter((l) => l.userId === me).sort((a, b) => b.day.localeCompare(a.day)),
       };
     }, false),
 
-  saveWakeSettings: (s) =>
+  saveWakeAlarm: (a) =>
     run((db) => {
-      if (!s.days.length) throw new ApiError('요일을 하루 이상 골라 주세요');
-      if (s.wakeTime >= '23:00') throw new ApiError('기상 시간은 23시 전으로 정해 주세요');
-      if (!['photo', 'math', 'typing', 'memory'].includes(s.method)) throw new ApiError('인증 방법이 올바르지 않아요');
-      if (!['easy', 'normal', 'hard'].includes(s.level) || ![3, 5, 10].includes(s.mathCount)) throw new ApiError('난이도가 올바르지 않아요');
-      const since = db.wakeSettings?.[db.session]?.since || todayKST();
-      const { wakeTime, days, windowMin, method, level, mathCount, enabled } = s;
-      db.wakeSettings = { ...(db.wakeSettings || {}), [db.session]: { wakeTime, days: [...days].sort(), windowMin, method, level, mathCount, enabled, since } };
+      if (!a.days.length) throw new ApiError('요일을 하루 이상 골라 주세요');
+      if (a.wakeTime >= '23:00') throw new ApiError('기상 시간은 23시 전으로 정해 주세요');
+      if (!['photo', 'math', 'typing', 'memory'].includes(a.method)) throw new ApiError('인증 방법이 올바르지 않아요');
+      if (!['easy', 'normal', 'hard'].includes(a.level) || ![3, 5, 10].includes(a.mathCount)) throw new ApiError('난이도가 올바르지 않아요');
+      const label = (a.label || '').trim();
+      if (label.length > 20) throw new ApiError('이름은 20자까지 쓸 수 있어요');
+      const me = db.session;
+      const list = db.wakeAlarms || [];
+      const { wakeTime, windowMin, method, level, mathCount, enabled } = a;
+      const fields = { label, wakeTime, days: [...a.days].sort(), windowMin, method, level, mathCount, enabled };
+      if (a.id) {
+        const old = list.find((x) => x.id === a.id && x.userId === me);
+        if (!old) throw new ApiError('알람을 찾을 수 없어요');
+        Object.assign(old, fields);
+      } else {
+        if (list.filter((x) => x.userId === me).length >= 10) throw new ApiError('알람은 10개까지 만들 수 있어요');
+        db.wakeAlarms = [...list, { id: uid(), userId: me, ...fields, since: todayKST(), createdAt: new Date().toISOString() }];
+      }
     }),
 
-  wakeCheckin: (method) =>
+  setWakeAlarmEnabled: (id, enabled) =>
+    run((db) => {
+      const a = (db.wakeAlarms || []).find((x) => x.id === id && x.userId === db.session);
+      if (!a) throw new ApiError('알람을 찾을 수 없어요');
+      a.enabled = enabled;
+    }),
+
+  deleteWakeAlarm: (id) =>
+    run((db) => {
+      db.wakeAlarms = (db.wakeAlarms || []).filter((x) => !(x.id === id && x.userId === db.session));
+      for (const l of db.wakeLogs || []) if (l.alarmId === id) l.alarmId = null; // 기록은 남긴다
+    }),
+
+  wakeCheckin: (alarmId, method) =>
     run((db) => {
       const me = db.session;
-      const s = (db.wakeSettings || {})[me];
+      const a = (db.wakeAlarms || []).find((x) => x.id === alarmId && x.userId === me);
+      if (!a) throw new ApiError('알람을 찾을 수 없어요');
       const now = kstNow();
-      const st = wakeStatus(s, (db.wakeLogs || []).find((l) => l.userId === me && l.day === now.day), now);
-      if (st === 'off') throw new ApiError('기상 미션이 꺼져 있어요');
-      if (st === 'rest') throw new ApiError('오늘은 기상 미션 날이 아니에요');
-      if (st === 'done') throw new ApiError('오늘은 벌써 인증했어요');
-      if (st === 'early') throw new ApiError(`아직 일러요. ${toHHMM(toMin(s.wakeTime) - EARLY_MIN)} 부터 인증할 수 있어요`);
-      const log = { userId: me, day: now.day, goal: s.wakeTime, wokeAt: new Date().toISOString(), lateMin: lateMinutes(s, now), method };
+      const st = wakeStatus(a, (db.wakeLogs || []).find((l) => l.alarmId === a.id && l.day === now.day), now);
+      if (st === 'off') throw new ApiError('꺼진 알람이에요');
+      if (st === 'rest') throw new ApiError('오늘은 이 알람이 쉬는 날이에요');
+      if (st === 'done') throw new ApiError('이 알람은 오늘 벌써 인증했어요');
+      if (st === 'early') throw new ApiError(`아직 일러요. ${toHHMM(toMin(a.wakeTime) - EARLY_MIN)} 부터 인증할 수 있어요`);
+      const log = { userId: me, alarmId: a.id, day: now.day, goal: a.wakeTime, wokeAt: new Date().toISOString(), lateMin: lateMinutes(a, now), method };
       db.wakeLogs = [...(db.wakeLogs || []), log];
       return log;
     }),
@@ -1029,7 +1055,7 @@ export const api = {
       passOwnership(db, userId);
       db.users = db.users.filter((u) => u.id !== userId);
       db.diary = (db.diary || []).filter((d) => d.userId !== userId);
-      if (db.wakeSettings) delete db.wakeSettings[userId];
+      db.wakeAlarms = (db.wakeAlarms || []).filter((a) => a.userId !== userId);
       db.wakeLogs = (db.wakeLogs || []).filter((l) => l.userId !== userId);
       db.session = null;
     }),

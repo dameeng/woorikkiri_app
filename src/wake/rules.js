@@ -1,9 +1,20 @@
-// ⏰ 기상 미션 규칙 (서버 supabase/migrations/021_기상_미션.sql 과 같은 계산)
+// ⏰ 기상 미션 규칙 (서버 supabase/migrations/023_기상_알람_여러_개.sql 과 같은 계산)
 // 시각은 모두 한국 시간. 'HH:MM' 문자열과 "하루 중 몇 분째" 숫자로 다룬다.
+// 알람은 여러 개(10개까지). 알람마다 따로 인증하고, 그날 켜진 알람을 전부 제때 풀어야 그날 성공.
 import { addDays, kstDate } from '../lib/date';
 
 export const DOW = ['일', '월', '화', '수', '목', '금', '토'];
-export const DEFAULT_WAKE = { wakeTime: '07:00', days: [1, 2, 3, 4, 5], windowMin: 10, method: 'math', level: 'normal', mathCount: 3, enabled: true };
+export const MAX_ALARMS = 10;
+export const DEFAULT_WAKE = { label: '', wakeTime: '07:00', days: [1, 2, 3, 4, 5], windowMin: 10, method: 'math', level: 'normal', mathCount: 3, enabled: true };
+
+/** 요일 설명: 매일 / 평일 / 주말 / 월 수 금 */
+export function daysText(days) {
+  const s = [...days].sort().join('');
+  if (s === '0123456') return '매일';
+  if (s === '12345') return '평일';
+  if (s === '06') return '주말';
+  return [1, 2, 3, 4, 5, 6, 0].filter((d) => days.includes(d)).map((d) => DOW[d]).join(' ');
+}
 
 /** 인증 방법 */
 export const METHODS = [
@@ -61,34 +72,79 @@ export function lateMinutes(s, now = kstNow()) {
   return Math.max(0, Math.ceil(over / 60));
 }
 
-/** 제때(지각 0분) 일어난 날이 며칠째 이어지는지. 쉬는 날은 건너뛰고, 오늘 아직이면 어제부터 센다 */
-export function wakeStreak(s, logs, today) {
-  if (!s) return 0;
-  const ok = new Set(logs.filter((l) => l.lateMin === 0).map((l) => l.day));
-  let d = ok.has(today) ? today : addDays(today, -1);
+/** 이 알람의 오늘 기록 */
+export const alarmLog = (logs, a, day) => logs.find((l) => l.alarmId === a.id && l.day === day);
+
+/** 마감이 지나도 이만큼(분)은 문제 화면을 계속 띄운다. 그 뒤에는 목록에서 "오늘 못 했어요" */
+export const LATE_SHOW_MIN = 60;
+
+/**
+ * 지금 풀어야 할 알람 (인증 시간이거나, 마감 뒤 60분 안인데 아직 안 푼 것 중 가장 이른 것)
+ * onlyOpen: true 면 늦은 알람은 빼고 "지금 풀면 성공"인 것만
+ */
+export function currentAlarm(alarms, logs, now = kstNow(), onlyOpen = false) {
+  const due = alarms.filter((a) => {
+    const st = wakeStatus(a, alarmLog(logs, a, now.day), now);
+    return st === 'open' || (!onlyOpen && st === 'late' && lateMinutes(a, now) <= LATE_SHOW_MIN);
+  });
+  return due.sort((a, b) => a.wakeTime.localeCompare(b.wakeTime))[0] || null;
+}
+
+/** 다음에 울릴 알람: { alarm, day: 'YYYY-MM-DD', today: boolean } | null */
+export function nextAlarm(alarms, logs, now = kstNow()) {
+  for (let i = 0; i < 8; i++) {
+    const day = addDays(now.day, i);
+    const list = alarms
+      .filter((a) => a.enabled && a.days.includes(dowOf(day)))
+      .filter((a) => i > 0 || (toMin(a.wakeTime) + a.windowMin > now.min && !alarmLog(logs, a, day)))
+      .sort((a, b) => a.wakeTime.localeCompare(b.wakeTime));
+    if (list.length) return { alarm: list[0], day, today: i === 0 };
+  }
+  return null;
+}
+
+/**
+ * 하루 결과
+ *  null: 그날 켜진 알람이 없음(쉬는 날) / 'ok': 전부 제때 / 'late': 전부 했지만 늦은 게 있음
+ *  'miss': 못 한 알람이 있음 (지난 날) / 'wait': 오늘, 아직 남은 알람이 있음
+ */
+export function dayResult(alarms, logs, day, today) {
+  const goal = alarms.filter((a) => isWakeDay(a, day));
+  const done = logs.filter((l) => l.day === day);
+  if (!goal.length) return done.length ? (done.every((l) => l.lateMin === 0) ? 'ok' : 'late') : null;
+  const mine = goal.map((a) => done.find((l) => l.alarmId === a.id));
+  if (mine.some((l) => !l)) return day < today ? 'miss' : 'wait';
+  return mine.every((l) => l.lateMin === 0) ? 'ok' : 'late';
+}
+
+/** 그날 켜진 알람을 전부 제때 푼 날이 며칠째 이어지는지. 쉬는 날은 건너뛰고, 오늘 아직이면 어제부터 센다 */
+export function wakeStreak(alarms, logs, today) {
+  if (!alarms.length) return 0;
+  const first = alarms.reduce((m, a) => (a.since && a.since < m ? a.since : m), today);
   let n = 0;
-  for (let i = 0; i < 120; i++, d = addDays(d, -1)) {
-    if (s.since && d < s.since) break;
-    if (!s.days.includes(dowOf(d))) continue;
-    if (!ok.has(d)) break;
+  for (let i = 0, d = today; i < 120 && d >= first; i++, d = addDays(d, -1)) {
+    const r = dayResult(alarms, logs, d, today);
+    if (r === null || r === 'wait') continue;
+    if (r !== 'ok') break;
     n++;
   }
   return n;
 }
 
-/** 이번 달 기록: { goalDays, onTime, late, avg: 'HH:MM' | null } */
-export function monthStats(s, logs, today) {
+/** 이번 달 기록: { goalDays, onTime, avg: 'HH:MM' | null } (평균은 그날 가장 먼저 푼 시각) */
+export function monthStats(alarms, logs, today) {
   const ym = today.slice(0, 7);
-  const mine = logs.filter((l) => l.day.startsWith(ym));
-  let goalDays = 0;
-  for (let d = `${ym}-01`; d <= today; d = addDays(d, 1)) if (isWakeDay(s, d)) goalDays++;
-  const mins = mine.map((l) => kstNow(new Date(l.wokeAt)).min);
-  return {
-    goalDays,
-    onTime: mine.filter((l) => l.lateMin === 0).length,
-    late: mine.filter((l) => l.lateMin > 0).length,
-    avg: mins.length ? toHHMM(Math.round(mins.reduce((a, b) => a + b, 0) / mins.length)) : null,
-  };
+  let goalDays = 0, onTime = 0;
+  for (let d = `${ym}-01`; d <= today; d = addDays(d, 1)) {
+    const r = dayResult(alarms, logs, d, today);
+    if (r === null || r === 'wait') continue;
+    goalDays++;
+    if (r === 'ok') onTime++;
+  }
+  const first = {};
+  for (const l of logs) if (l.day.startsWith(ym) && (!first[l.day] || l.wokeAt < first[l.day])) first[l.day] = l.wokeAt;
+  const mins = Object.values(first).map((t) => kstNow(new Date(t)).min);
+  return { goalDays, onTime, avg: mins.length ? toHHMM(Math.round(mins.reduce((a, b) => a + b, 0) / mins.length)) : null };
 }
 
 /**

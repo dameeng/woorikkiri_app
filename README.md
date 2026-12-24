@@ -70,6 +70,7 @@ src/
   lib/date.js           한국 시간 날짜 계산, 연속 일수
   lib/image.js          사진 압축
   lib/push.js           휴대폰 푸시 알림 켜기·끄기
+  lib/nativeAlarm.js    안드로이드 앱에서만: 기상 알람 맞추기, 터치하면 조용히·10초 뒤 다시 울림, 다 풀면 끄기
   trip/JejuTrip.jsx     🍊 제주 여행 화면 (Leaflet + OpenStreetMap 지도, 따로 불러와서 첫 화면 크기에 영향 없음)
   trip/TripSchedule.jsx  📅 하루별 탭 (내 여행 정보, 날짜별 사람·숙소·일정·경비·메모)
   trip/TripMoney.jsx     💰 경비 넣기 창과 정산 탭 (똑같이 나누기, 보낼 돈 계산)
@@ -90,6 +91,10 @@ supabase/migrations/    이미 쓰는 프로젝트용 업데이트 기록 (001, 
 supabase/functions/     Edge Function (send-push: 휴대폰 푸시 보내기, place-search: 카카오 장소 검색)
 blog/                   개발일지
 .github/workflows/      GitHub Pages 자동 배포
+capacitor.config.json   안드로이드 앱 설정 (배포된 사이트 주소를 그대로 연다)
+android/                안드로이드 앱 (Capacitor). app/src/main/java/com/woorikkiri/app/ 에 기상 알람 코드
+                        AlarmScheduler(알람 맞추기) · AlarmReceiver(시각이 되면) · AlarmService(울리기·터치 무음·10초 뒤 다시)
+                        WakeAlarmPlugin(웹앱 ↔ 알람) · BootReceiver(재부팅 뒤 다시 맞추기) · MainActivity(잠금 화면 위로)
 ```
 
 ## Supabase 연결하기 (새로 만들 때)
@@ -162,6 +167,19 @@ VITE_SUPABASE_ANON_KEY=복사한 publishable 키
 - 처음 한 번: 저장소 **Settings → Pages → Source**를 **GitHub Actions**로 설정
 - 배포 상태는 저장소의 **Actions** 탭에서 볼 수 있습니다
 - DB를 바꾼 업데이트는 **Supabase에서 SQL을 먼저 실행한 뒤** 코드를 올려야 오류가 나지 않습니다
+
+## 안드로이드 앱 (APK)
+앱은 위 사이트를 그대로 열고, ⏰ 기상 알람만 휴대폰에서 직접 울립니다. 그래서 **화면·기능을 고치면 사이트 배포만으로 앱에도 바로 반영**되고, APK는 `android/` 안의 알람 코드나 권한을 바꿀 때만 새로 만들면 됩니다.
+
+- 준비: Android Studio(안에 든 JDK 사용), Android SDK(`ANDROID_HOME`), `android/local.properties`에 `sdk.dir`
+- 만들기:
+  ```powershell
+  $env:JAVA_HOME='C:\Program Files\Android\Android Studio\jbr'; cd android; .\gradlew.bat assembleDebug
+  ```
+  결과: `android/app/build/outputs/apk/debug/app-debug.apk`
+- 설치: APK를 휴대폰으로 옮겨 열고 "출처를 알 수 없는 앱 허용" → 설치. 새로 만든 APK는 그 위에 덮어 설치하면 됩니다(로그인 유지)
+- 처음 열면 ⏰ 화면에서 권한(알림 · 전체 화면 알림 · 알람 및 리마인더)을 켜 주세요
+- 알람 규칙: 켜진 알람만, 오늘 이미 인증한 알람은 내일부터. 울리면 알람 음량 최대 + 진동 + 잠금 화면 위 미션 화면 → 화면을 만지면 조용 → 10초 동안 안 만지면 다시 → 미션을 다 풀면 끔(기록이 실패해도 끔) → 인증 시간 + 60분 지나면 저절로 끔
 
 ## 다음 단계
 자세한 내용과 난이도는 `blog/우리끼리_개발일지.md`의 "더 넣을 기능 아이디어"에 정리되어 있습니다.

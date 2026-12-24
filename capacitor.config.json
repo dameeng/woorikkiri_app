@@ -1,0 +1,12 @@
+{
+  "appId": "com.woorikkiri.app",
+  "appName": "우리끼리",
+  "webDir": "dist",
+  "server": {
+    "url": "https://dameeng.github.io/woorikkiri_app/",
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#f4f3fb"
+  }
+}

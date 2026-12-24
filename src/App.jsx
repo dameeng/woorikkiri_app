@@ -15,6 +15,7 @@ import { DiaryScreen } from './diary/Diary';
 import AppDock from './home/AppDock';
 import { WakeScreen } from './wake/Wake';
 import { kstNow, currentAlarm } from './wake/rules';
+import { onNativeAlarm, nativeAlarmStatus } from './lib/nativeAlarm';
 // 제주 여행 화면은 지도 라이브러리와 장소 파일이 커서, 들어갈 때만 불러온다
 const JejuTrip = lazy(() => import('./trip/JejuTrip'));
 
@@ -2219,6 +2220,8 @@ function UsageGuide({ onBack }) {
             <li>기록에는 🔥 연속 성공, 평균 기상 시각(그날 가장 먼저 푼 시각), 이번 달 성공 수, 달력이 나와요. <b>그날 켜진 알람을 전부 제때 풀어야</b> 그날 성공이에요 (초록 = 전부 제때 · 노랑 = 늦은 알람 있음 · 빨강 = 못 푼 알람 있음). 켜진 알람이 없는 요일은 건너뛰고, 알람을 만든 날부터 세요</li>
             <li>박스에는 다음 알람 시각과 🔥 연속 일수가 보이고, <b>지금 풀 알람</b>이 있으면 빨간 점이 찍혀요</li>
             <li>알림은 이 기기 알림을 켜야 와요. 웹앱은 꺼져 있을 때 알람 소리를 낼 수 없으니 <b>휴대폰 기본 알람도 같은 시간</b>에 맞춰 두세요</li>
+            <li><b>📱 안드로이드 앱(APK)</b>을 깔면 진짜 알람이 울려요. 켜진 알람 시간이 되면 <b>잠금 화면 위로 미션 화면</b>이 뜨고 알람 음량을 최대로 올려 울려요(진동 같이). <b>화면을 만지면 조용</b>해지고, <b>10초 동안 안 만지면 다시</b> 울려요. 순서 기억에서 색을 보여 주는 동안은 조용히 기다려요. <b>미션을 다 풀어야 꺼지고</b>, 나가기 버튼도 없어요. 인터넷이 끊겨 미션을 못 열면 인증 시간 + 60분 뒤에 저절로 꺼져요</li>
+            <li>앱 처음에 ⏰ 화면에 <b>권한 켜기</b>가 보이면 눌러 주세요(알림 · 전체 화면 알림 · 알람 및 리마인더). 휴대폰을 껐다 켜도 알람은 다시 맞춰져요. 앱은 이 사이트를 그대로 열어서, 사이트가 바뀌면 앱도 바로 바뀌어요</li>
           </ul>
         </GuideSection>
 
@@ -2705,7 +2708,11 @@ export default function App() {
     // 앱이 열려 있을 때 기상 알림을 누르면 서비스 워커가 알려 준다
     const onMsg = (e) => { if (e.data?.open === 'wake') { setTrip(null); setGroup(null); setDockApp('wake'); } };
     navigator.serviceWorker?.addEventListener('message', onMsg);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMsg);
+    // 안드로이드 앱: 알람이 울리면(또는 울리는 중에 앱을 열면) 바로 미션 화면으로
+    const openWake = () => { setTrip(null); setGroup(null); setDockApp('wake'); };
+    const offAlarm = onNativeAlarm('ringing', openWake);
+    nativeAlarmStatus().then((s) => { if (s?.ringing) openWake(); });
+    return () => { navigator.serviceWorker?.removeEventListener('message', onMsg); offAlarm(); };
   }, []);
 
   useEffect(() => {

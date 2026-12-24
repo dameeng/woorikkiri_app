@@ -12,6 +12,10 @@ import { api } from '../api';
 import { addDays } from '../lib/date';
 import { pushSupport, currentSubscription, enablePush } from '../lib/push';
 import {
+  isNativeApp, syncNativeAlarms, nativeAlarmStatus, touchNativeAlarm, holdNativeAlarm, stopNativeAlarm,
+  requestNativeNotifications, openNativeSettings, onNativeAlarm,
+} from '../lib/nativeAlarm';
+import {
   DOW, DEFAULT_WAKE, EARLY_MIN, MAX_ALARMS, METHODS, LEVELS, MATH_COUNTS, MEMORY_LEN, methodText, daysText,
   kstNow, wakeStatus, lateMinutes, wakeStreak, monthStats, dayResult, alarmLog, currentAlarm, nextAlarm, toMin, toHHMM,
   mathQuestion, typingSentence, memorySequence,
@@ -36,7 +40,7 @@ export function WakeAppIcon() {
   const now = useKstNow(30000);
   const [mine, setMine] = useState(null);
   useEffect(() => {
-    api.wakeMine().then(setMine).catch(() => {});
+    api.wakeMine().then((m) => { setMine(m); syncNativeAlarms(m.alarms, m.logs); }).catch(() => {});
   }, [now.day]);
 
   const alarms = mine?.alarms || [];
@@ -88,12 +92,31 @@ export function WakeScreen({ user, onBack }) {
   const [editing, setEditing] = useState(null); // null: 목록 / {}: 새 알람 / 알람: 수정
   const [error, setError] = useState('');
 
-  const load = () => api.wakeMine().then(setMine).catch((e) => setError(e.message));
+  const [perm, setPerm] = useState(null); // 앱에서만: 알람 권한 상태
+  const load = () => api.wakeMine().then(async (m) => {
+    setMine(m);
+    const st = await syncNativeAlarms(m.alarms, m.logs);
+    if (st) setPerm(st);
+  }).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
+  // 설정 화면에서 권한을 켜고 돌아오면 다시 확인
+  useEffect(() => {
+    if (!isNativeApp()) return undefined;
+    const back = () => { if (document.visibilityState === 'visible') nativeAlarmStatus().then((s) => s && setPerm(s)); };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, []);
 
   const alarms = mine?.alarms || [];
   const logs = mine?.logs || [];
   const due = mine && !editing ? currentAlarm(alarms, logs, now) : null;
+
+  // 앱 알람이 울리는데 풀 알람이 없으면(이미 인증함·지운 알람) 그냥 끈다
+  const noDue = !!mine && !due;
+  useEffect(() => {
+    if (!noDue) return;
+    nativeAlarmStatus().then((s) => { if (s?.ringing) stopNativeAlarm(); });
+  }, [noDue]);
 
   // 인증할 시간이면 그 알람의 문제만 꽉 차게 (목록·기록은 다 푼 뒤에)
   if (due) return <MissionOnly key={due.id} a={due} now={now} onDone={load} onBack={onBack} />;
@@ -127,7 +150,7 @@ export function WakeScreen({ user, onBack }) {
 
       {mine && !edit && (
         <>
-          <PushHint user={user} />
+          {perm ? <AlarmPermission perm={perm} onChange={setPerm} /> : <PushHint user={user} />}
           <WakeRecord alarms={alarms.filter((a) => a.enabled)} logs={logs} today={now.day} />
           <section className="wake-alarms">
             {alarms.map((a) => (
@@ -138,7 +161,9 @@ export function WakeScreen({ user, onBack }) {
               : <p className="muted small center">알람은 {MAX_ALARMS}개까지 만들 수 있어요</p>}
           </section>
           <p className="muted small wake-tip">
-            💡 휴대폰 기본 알람도 같은 시간에 맞춰 두세요. 웹앱은 꺼져 있을 때 소리를 낼 수 없어요. (안드로이드 앱 준비 중)
+            {isNativeApp()
+              ? '🔊 켜진 알람은 이 휴대폰에서 알람 음량으로 울려요. 화면을 만지면 조용해지고, 10초 동안 안 만지면 다시 울려요. 미션을 다 풀어야 꺼져요.'
+              : '💡 휴대폰 기본 알람도 같은 시간에 맞춰 두세요. 웹앱은 꺼져 있을 때 소리를 낼 수 없어요. 안드로이드 앱(APK)을 깔면 진짜 알람이 울려요.'}
           </p>
         </>
       )}
@@ -179,22 +204,55 @@ function AlarmRow({ a, log, now, onOpen, onToggle }) {
   );
 }
 
-/** 인증 시간: 그 알람의 문제 화면만. 위에는 남은 시간 한 줄, 아래에는 작은 나가기 */
+/** 앱에서만: 알람이 제대로 울리려면 필요한 권한. 다 켜져 있으면 안 보인다 */
+function AlarmPermission({ perm, onChange }) {
+  const items = [
+    !perm.notifications && { key: 'n', text: '알림 권한', help: '알람 화면을 띄우려면 필요해요', go: async () => { const s = await requestNativeNotifications(); if (s) onChange(s); if (!s?.notifications) openNativeSettings('app'); } },
+    !perm.fullScreen && { key: 'f', text: '전체 화면 알림', help: '잠금 화면 위로 미션 화면을 띄워요', go: () => openNativeSettings('fullscreen') },
+    !perm.exact && { key: 'e', text: '알람 및 리마인더', help: '정확한 시각에 울리게 해요', go: () => openNativeSettings('exact') },
+  ].filter(Boolean);
+  if (!items.length) return null;
+  return (
+    <section className="card wake-push">
+      <p><b>🔔 알람이 울리려면 권한을 켜 주세요</b></p>
+      {items.map((x) => (
+        <div key={x.key} className="wake-perm">
+          <span><b>{x.text}</b><br /><span className="muted small">{x.help}</span></span>
+          <button className="btn primary small" onClick={x.go}>켜기</button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/**
+ * 인증 시간: 그 알람의 문제 화면만. 위에는 남은 시간 한 줄
+ * 앱에서 알람이 울리는 중이면: 화면을 만질 때마다 소리를 끄고(10초 뒤 다시), 나가기 버튼은 숨긴다
+ */
 function MissionOnly({ a, now, onDone, onBack }) {
   const st = wakeStatus(a, null, now);
   const left = (toMin(a.wakeTime) + a.windowMin) * 60 - (now.min * 60 + now.sec);
+  const [ringing, setRinging] = useState(false);
+  useEffect(() => {
+    nativeAlarmStatus().then((s) => setRinging(!!s?.ringing));
+    const off1 = onNativeAlarm('ringing', () => setRinging(true));
+    const off2 = onNativeAlarm('stopped', () => setRinging(false));
+    return () => { off1(); off2(); };
+  }, []);
+  const touch = ringing ? touchNativeAlarm : undefined;
   return (
-    <div className="wake-focus">
+    <div className="wake-focus" onPointerDownCapture={touch} onKeyDownCapture={touch} onInputCapture={touch}>
       <div className={`wake-focus-top ${st}`}>
         {a.wakeTime} {a.label || '알람'} ·{' '}
         {st === 'open'
           ? <>⏳ {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} 안에 풀면 성공</>
           : <>⚠️ {lateMinutes(a, now)}분 늦었어요 · 지금이라도 풀어요</>}
       </div>
+      {ringing && <p className="muted small center">🔊 화면을 만지면 조용해져요 · 10초 동안 안 만지면 다시 울려요</p>}
       <div className="wake-focus-body">
         <CheckIn a={a} onDone={onDone} />
       </div>
-      <button className="link small wake-focus-out" onClick={onBack}>나가기</button>
+      {!ringing && <button className="link small wake-focus-out" onClick={onBack}>나가기</button>}
     </div>
   );
 }
@@ -205,6 +263,7 @@ function CheckIn({ a, onDone }) {
   const [error, setError] = useState('');
   const submit = async () => {
     setBusy(true); setError('');
+    stopNativeAlarm(); // 다 풀었으면 일어난 것: 기록이 실패해도(인터넷 등) 알람은 끈다
     try {
       await api.wakeCheckin(a.id, a.method);
       onDone();
@@ -296,18 +355,21 @@ function MemoryMission({ level, busy, onSolved }) {
   const [pos, setPos] = useState(0);
   const [msg, setMsg] = useState('');
   const timers = useRef([]);
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  useEffect(() => () => { timers.current.forEach(clearTimeout); if (phaseRef.current === 'show') holdNativeAlarm(false); }, []);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
 
   const play = (order) => {
     setPhase('show'); setPos(0); setMsg('');
     timers.current.forEach(clearTimeout);
     timers.current = [];
+    holdNativeAlarm(true); // 앱 알람: 색을 보여 주는 동안은 터치가 없어도 다시 울리지 않게
     const ON = 650, OFF = 250;
     order.forEach((step, i) => {
       timers.current.push(setTimeout(() => setLit(step), 500 + i * (ON + OFF)));
       timers.current.push(setTimeout(() => setLit(null), 500 + i * (ON + OFF) + ON));
     });
-    timers.current.push(setTimeout(() => setPhase('input'), 500 + order.length * (ON + OFF)));
+    timers.current.push(setTimeout(() => { setPhase('input'); holdNativeAlarm(false); }, 500 + order.length * (ON + OFF)));
   };
 
   const tap = (cell) => {

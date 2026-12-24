@@ -618,6 +618,7 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .wake-settings { display: flex; flex-direction: column; gap: 12px; }
 .wake-settings label, .wake-field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
 .wake-settings input:not([type]) { font: inherit; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); color: var(--text); font-weight: 400; }
+.wake-perm { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 /* 알람 목록 */
 .wake-alarms { display: flex; flex-direction: column; gap: 10px; }
 .wake-alarm { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
